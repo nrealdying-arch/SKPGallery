@@ -9,6 +9,8 @@
   const TIMEOUT = 45000;           // ครั้งแรกหลังแคชหมด Apps Script อาจใช้เวลาหลายวินาที
   const MAX_STORED_ALBUMS = 8;     // localStorage มีที่ราว 5 MB จึงเก็บเฉพาะอัลบั้มล่าสุด
   const PREFIX = 'skp:cache2:';
+  const ADMIN_KEY = 'skp_admin_key';   // รหัสจาก createAdminKey() เก็บเฉพาะในเบราว์เซอร์ของแอดมิน
+  let adminMode = false;
   const memory = new Map();
 
   // localStorage อาจถูกปิดในบางเบราว์เซอร์
@@ -69,19 +71,36 @@
     }
   }
 
+  const auth = () => { const key = adminMode && store.get(ADMIN_KEY, ''); return key ? { key } : {}; };
+
+  /** มี key = ส่งแบบ POST เพื่อไม่ให้รหัสอยู่ใน URL   body เป็นข้อความธรรมดาจึงไม่มี preflight */
   async function call(params, signal, base = url) {
     const ctrl = new AbortController();
     const abort = () => ctrl.abort();
     if (signal) { if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true }); }
     const timer = setTimeout(abort, TIMEOUT);
     try {
-      const res = await fetch(base + '?' + new URLSearchParams(params), { method: 'GET', redirect: 'follow', signal: ctrl.signal });
+      const res = params.key
+        ? await fetch(base, { method: 'POST', body: JSON.stringify(params), redirect: 'follow', signal: ctrl.signal })
+        : await fetch(base + '?' + new URLSearchParams(params), { method: 'GET', redirect: 'follow', signal: ctrl.signal });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || 'API error');
       return data;
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', abort);
+    }
+  }
+
+  async function publish(params) {
+    try { return await call(params); } catch (e) {
+      const known = {
+        'Invalid admin key': 'รหัสไม่ถูกต้อง หรือถูกเปลี่ยนไปแล้ว',
+        'Admin key is not set': 'ยังไม่ได้สร้างรหัส ให้รัน createAdminKey ใน Apps Script',
+        'Album not found': 'ไม่พบอัลบั้มนี้ใน Google Drive แล้ว',
+        Busy: 'ระบบกำลังบันทึกรายการอื่น ลองอีกครั้ง'
+      };
+      throw new Error(known[e.message] || 'บันทึกไม่ได้ ตรวจอินเทอร์เน็ต และตรวจว่า Code.gs เป็นรุ่น 5 ขึ้นไป');
     }
   }
 
@@ -113,7 +132,7 @@
       return true;
     },
     /** ลองลิงก์โดยไม่บันทึกและไม่ใช้แคช คืนสรุป หรือ throw พร้อมข้อความที่บอกวิธีแก้ */
-    CODE_VERSION: 4,                 // ต้องตรงกับ CODE_VERSION ใน Code.gs
+    CODE_VERSION: 5,                 // ต้องตรงกับ CODE_VERSION ใน Code.gs
     async test(u, signal) {
       if (!URL_FORMAT.test(u)) throw new Error('ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec (ไม่ใช่ /dev หรือลิงก์หน้าแก้ไขโค้ด)');
       const started = Date.now();
@@ -138,7 +157,9 @@
     async albums(onData, { force = false } = {}) {
       if (!url) return onData({ albums: window.SKP_DEMO, permissionWarning: null, skippedAlbums: [] }, { cached: false });
       return swr('albums', async () => {
-        const { first: d, items } = await callPaged({ action: 'albums' }, x => x.albums || []);
+        const list = extra => callPaged({ action: 'albums', ...extra }, x => x.albums || []);
+        const key = auth();                      // รหัสใช้ไม่ได้ ต้องยังเห็นอัลบั้มแบบคนทั่วไป
+        const { first: d, items } = key.key ? await list(key).catch(() => list({})) : await list({});
         return { albums: items, permissionWarning: d.permissionWarning || null, skippedAlbums: d.skippedAlbums || [] };
       }, onData, force);
     },
@@ -148,10 +169,21 @@
         return onData({ photos: a ? a.photos : [], permissionWarning: null }, { cached: false });
       }
       return swr('album_' + id, async () => {
-        const { first, items } = await callPaged({ action: 'album', id }, x => x.album.photos || [], signal);
+        const { first, items } = await callPaged({ action: 'album', id, ...auth() }, x => x.album.photos || [], signal);
         return { photos: items, permissionWarning: first.album.permissionWarning || null };
       }, onData);
     },
+    setAdmin(on) { adminMode = on; },
+    get canPublish() { return Boolean(url && !fallback && auth().key); },
+    forgetKey() { store.remove(ADMIN_KEY); },
+    /** ตรวจรหัสกับ Apps Script แล้วจึงจำไว้ */
+    async saveKey(key) {
+      if (!url || fallback) throw new Error('ยังไม่ได้เชื่อมต่อ Apps Script');
+      await publish({ action: 'albums', limit: 1, key });
+      store.set(ADMIN_KEY, key);
+    },
+    /** ซ่อนหรือแสดงอัลบั้มสำหรับทุกคน */
+    setHidden: (ids, on) => publish({ action: 'setHidden', ids, on, ...auth() }),
     /** บันทึกยอดวิว/ถูกใจที่เพิ่งเปลี่ยนลงแคช โดยไม่ต่ออายุแคช */
     keepAlbums(albums) {
       const hit = url && readCache('albums');

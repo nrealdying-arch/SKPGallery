@@ -3,6 +3,7 @@
    !!! คำเตือน: นี่ไม่ใช่ระบบยืนยันตัวตนที่ปลอดภัย !!!
    เว็บนี้เป็น static บน GitHub Pages โค้ดทั้งหมดเปิดอ่านได้ และใครก็ข้ามหน้าล็อกอินได้จาก DevTools
    มีไว้กันคนทั่วไปกดเล่นเท่านั้น สิ่งที่แอดมินทำได้จึงจำกัดอยู่ในเบราว์เซอร์ของตัวเอง
+   ยกเว้นการซ่อนอัลบั้ม ซึ่งต้องใช้รหัสที่สร้างและตรวจใน Apps Script (createAdminKey)
    การเปลี่ยนเว็บจริงต้องมีสิทธิ์ push เข้า repo ซึ่ง GitHub เป็นผู้ตรวจ
    ห้ามเก็บความลับจริงใน bundle และห้ามใช้รหัสผ่านนี้ซ้ำกับบัญชีอื่น */
 (function () {
@@ -77,6 +78,16 @@
     return `<details class="mt-3 text-sm text-stone-700"><summary class="cursor-pointer">อัลบั้มที่ผู้ใช้ทั่วไปไม่เห็น: ${parts.join(', ')}</summary><ul class="mt-2 list-disc space-y-2 pl-5">${rows}</ul></details>`;
   }
 
+  function keyBox() {
+    if (api.canPublish) {
+      return `<div class="mb-3 rounded-xl bg-green-100 p-3 text-sm text-green-950"><p class="font-medium">กดซ่อนแล้วมีผลกับทุกคนทันที</p>
+        <button type="button" class="mt-1 underline" data-do="forgetKey">ลบรหัสออกจากเบราว์เซอร์นี้</button><p id="keyMsg" role="status" class="mt-1"></p></div>`;
+    }
+    return `<div class="mb-3 rounded-xl bg-amber-100 p-3 text-sm text-amber-950"><p class="font-medium">ตอนนี้กดซ่อนมีผลเฉพาะเบราว์เซอร์นี้</p>
+        <label class="mt-2 block"><span class="field-label">รหัสเผยแพร่ จาก createAdminKey ใน Apps Script</span><input id="adminKey" type="password" autocomplete="off" class="field"></label>
+        <button type="button" class="btn-line mt-2" data-do="saveKey">ใช้รหัสนี้และซ่อนจากทุกคน</button><p id="keyMsg" role="status" class="mt-2"></p></div>`;
+  }
+
   function adminView() {
     const s = settings.current(true);
     const c = app.counts();
@@ -110,7 +121,8 @@
       <section class="mb-7">
         <h3 class="mb-1 font-semibold">คัดกรองอัลบั้ม</h3>
         <p class="mb-3 text-sm text-stone-600">ซ่อนหรือปักหมุดได้จากปุ่มใต้การ์ด เปิดอัลบั้มเพื่อซ่อน กู้คืน หรือเลือกรูปปก</p>
-        <div class="flex flex-wrap gap-2">${go('all', 'ทั้งหมด', c.all)}${go('hidden', 'ที่ซ่อน', c.hidden)}${go('empty', 'ไม่มีรูป', c.empty)}${go('pinned', 'ปักหมุด', c.pinned)}${go('warn', 'เตือนสิทธิ์', c.warn)}${go('error', 'อ่านไม่ได้', c.error)}</div>
+        ${keyBox()}
+        <div class="flex flex-wrap gap-2">${go('all', 'ที่แสดง', c.all)}${go('hidden', 'ที่ซ่อน', c.hidden)}${go('empty', 'ไม่มีรูป', c.empty)}${go('pinned', 'ปักหมุด', c.pinned)}${go('warn', 'เตือนสิทธิ์', c.warn)}${go('error', 'อ่านไม่ได้', c.error)}</div>
         ${skippedText()}
       </section>
 
@@ -227,6 +239,23 @@
       change({ apiUrl: u });
       $('#apiMsg').textContent = u ? 'ใช้ลิงก์นี้ในเบราว์เซอร์นี้แล้ว กด Export แล้วอัปโหลด settings.json เพื่อให้ทุกคนเห็นอัลบั้มจริง' : 'กลับไปใช้ค่าใน js/config.js';
     },
+    async saveKey(button) {
+      const key = $('#adminKey').value.trim();
+      if (!key) { $('#keyMsg').textContent = 'กรุณาวางรหัส'; return; }
+      button.disabled = true;
+      $('#keyMsg').textContent = 'กำลังตรวจรหัส...';
+      try {
+        const n = await app.publishHidden(key);
+        if (!drawer.open || !isIn()) return;
+        render();
+        $('#keyMsg').textContent = n ? `ซ่อน ${n} อัลบั้มที่กดไว้ก่อนหน้านี้จากทุกคนแล้ว` : 'ใช้รหัสนี้แล้ว';
+      } catch (e) {
+        if (!drawer.open || !isIn()) return;
+        render();
+        $('#keyMsg').textContent = e.message;
+      }
+    },
+    forgetKey() { api.forgetKey(); render(); },
     logout() { setIn(false); app.refresh(); drawer.close(); if (location.hash === '#/admin') location.hash = '#/'; },
     export: exportFile,
     discard() { settings.discard(); app.refresh(); render(); },
@@ -258,7 +287,7 @@
     sync() {
       const at = document.activeElement;
       if (!drawer.open || !isIn() || (at && drawer.contains(at) && /INPUT|SELECT/.test(at.tagName))) return;
-      const keep = ['apiMsg', 'cacheMsg', 'fileMsg'].map(id => [id, $('#' + id) && $('#' + id).textContent]);
+      const keep = ['apiMsg', 'cacheMsg', 'fileMsg', 'keyMsg'].map(id => [id, $('#' + id) && $('#' + id).textContent]);
       render();
       keep.forEach(([id, t]) => { if (t) $('#' + id).textContent = t; });
     },

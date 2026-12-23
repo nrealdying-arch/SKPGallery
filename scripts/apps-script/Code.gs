@@ -7,6 +7,7 @@
  *   ?action=view&id=KEY       เพิ่มยอดวิว
  *   ?action=like&id=KEY&on=1  ถูกใจ (on=0 คือยกเลิก)
  *   ?action=clearCache        ล้างแคช (เพิ่ม &token=... ถ้าตั้งรหัสไว้)
+ *   POST (ต้องมีรหัสจาก createAdminKey) ซ่อน/แสดงอัลบั้มให้มีผลกับทุกคน
  *
  * เรื่อง CORS: ContentService ไม่มีคำสั่งให้ตั้ง Access-Control-Allow-Origin เอง
  * Google เป็นผู้ใส่ให้ตอน redirect ไป script.googleusercontent.com
@@ -40,7 +41,7 @@
  */
 
 // ───────────── ตั้งค่า ─────────────
-const CODE_VERSION = 4;             // ส่งไปกับ JSON ใช้ตรวจว่า /exec รันโค้ดรุ่นนี้แล้ว
+const CODE_VERSION = 5;             // ส่งไปกับ JSON ใช้ตรวจว่า /exec รันโค้ดรุ่นนี้แล้ว
 const ROOT_FOLDER_ID = 'PUT_FOLDER_ID_HERE';
 const FOLDER_CACHE_SECONDS = 300;   // อัลบั้มใหม่ขึ้นเว็บภายใน 5 นาที
 const PHOTO_CACHE_SECONDS = 21600;  // รูปใหม่ในอัลบั้มเดิมขึ้นภายใน 6 ชม. หรือทันทีเมื่อกดล้างแคช
@@ -177,6 +178,59 @@ function checkPrivacy() {
   return !leaked.length && !rootLeaked;
 }
 
+/**
+ * สร้างรหัสสำหรับซ่อนอัลบั้มจากหน้าเว็บ รันแล้วคัดลอกรหัสจาก log ไปวางในแผงแอดมิน
+ * รหัสเก็บใน Script Properties เท่านั้น รันซ้ำ = ได้รหัสใหม่และรหัสเก่าใช้ไม่ได้ทันที
+ */
+function createAdminKey() {
+  const key = Utilities.getUuid();
+  PropertiesService.getScriptProperties().setProperty('ADMIN_KEY', key);
+  console.log('รหัสเผยแพร่การซ่อน: ' + key);
+}
+
+/** รหัสส่งมาใน body ไม่อยู่ใน URL และหน้าเว็บส่งเป็นข้อความธรรมดา จึงไม่มี preflight */
+function doPost(e) {
+  try {
+    let p;
+    try { p = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'Bad request' }); }
+    const key = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
+    if (!key) return json_({ ok: false, error: 'Admin key is not set' });
+    if (!p || p.key !== key) return json_({ ok: false, error: 'Invalid admin key' });
+    switch (p.action) {
+      case 'albums': return json_(albumsResponse_(p.offset, p.limit, true));
+      case 'album': return json_(albumResponse_(p.id, p.offset, p.limit, true));
+      case 'setHidden': return json_(setHidden_(p.ids, p.on === true));
+      default: return json_({ ok: false, error: 'Unknown action' });
+    }
+  } catch (err) {
+    console.error(err);
+    return json_({ ok: false, error: 'Server error' });
+  }
+}
+
+/** รหัสอัลบั้มที่แอดมินซ่อน */
+function hiddenKeys_(raw) {
+  try { return JSON.parse(raw || '[]'); } catch (err) { return []; }
+}
+
+function setHidden_(ids, on) {
+  const known = new Set(getFolders_().map(f => f.key));
+  const wanted = (Array.isArray(ids) ? ids : []).filter(id => known.has(id));
+  if (!wanted.length) return { ok: false, error: 'Album not found' };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, error: 'Busy' };
+  try {
+    const store = PropertiesService.getScriptProperties();
+    const now = new Set(hiddenKeys_(store.getProperty('hiddenAlbums')).filter(id => known.has(id)));
+    wanted.forEach(id => { if (on) now.add(id); else now.delete(id); });
+    if (now.size > 550) return { ok: false, error: 'Too many hidden albums' };   // Script Properties จำกัด 9 KB ต่อค่า
+    store.setProperty('hiddenAlbums', JSON.stringify([...now]));
+    return { ok: true, hidden: [...now] };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (ROOT_FOLDER_ID === 'PUT_FOLDER_' + 'ID_HERE') return json_({ ok: false, error: 'ROOT_FOLDER_ID is not set' });
@@ -205,11 +259,14 @@ function paginate_(list, offset, limit, max) {
   return { items: list.slice(from, next), page: { total: list.length, offset: from, nextOffset: next < list.length ? next : null } };
 }
 
-function albumsResponse_(offset, limit) {
+/** all = รวมอัลบั้มที่แอดมินซ่อน ใช้เฉพาะคำขอที่มีรหัสแอดมิน */
+function albumsResponse_(offset, limit, all) {
   const props = PropertiesService.getScriptProperties().getProperties();
+  const hidden = new Set(hiddenKeys_(props.hiddenAlbums));
   const albums = [], skipped = [], partial = [];
   let closedAlbums = 0, blockedFolders = 0;
   getFolders_().forEach(f => {
+    if (hidden.has(f.key) && !all) return;      // ไม่ส่งทั้งชื่อ รหัส และปก
     try {                                       // อัลบั้มเดียวพังต้องไม่ทำให้ทั้ง endpoint พัง
       const s = readStat_(props, f.key);
       const status = s ? s.status : 'pending';
@@ -218,7 +275,7 @@ function albumsResponse_(offset, limit) {
       if (s && s.count === 0) skipped.push(status === 'blocked' ? { id: f.key, reason: status } : { id: f.key, title: f.title, reason: status, videoCount: s.videos });
       if (status === 'blocked') { closedAlbums++; return; }   // ยังไม่เปิดสิทธิ์ทั้งอัลบั้ม ไม่ส่งชื่อออกไป
       if (warn) partial.push(f.key);
-      albums.push({
+      albums.push(Object.assign(hidden.has(f.key) ? { hidden: true } : {}, {
         id: f.key, title: f.title, category: f.category, date: f.date, dateEnd: f.dateEnd,
         status: status,                         // ok | pending | error | empty | video_only | forbidden_only
         photoCount: s && !(status === 'error' && !s.count) ? s.count : null,
@@ -228,7 +285,7 @@ function albumsResponse_(offset, limit) {
         likes: Number(props['l:' + f.key] || 0),
         videoCount: s ? s.videos : 0,           // นับเฉพาะอัลบั้มที่ไม่มีรูป
         permissionWarning: warn
-      });
+      }));
     } catch (err) {
       console.warn(f.title + ': ' + err.message);
       skipped.push({ id: f.key, title: f.title, reason: 'error' });
@@ -258,8 +315,8 @@ function albumsResponse_(offset, limit) {
   };
 }
 
-function albumResponse_(key, offset, limit) {
-  const f = findFolder_(key);                 // อัลบั้มที่ถูกตัดไม่อยู่ในรายการ จึงขอด้วยรหัสตรงๆ ก็ไม่ได้
+function albumResponse_(key, offset, limit, all) {
+  const f = findFolder_(key, all);                 // อัลบั้มที่ถูกตัดไม่อยู่ในรายการ จึงขอด้วยรหัสตรงๆ ก็ไม่ได้
   if (!f) return { ok: false, error: 'Album not found' };
   let data = cacheGet_('album_' + key);
   if (!data) {
@@ -349,8 +406,9 @@ function getFolders_() {
   return folders;
 }
 
-function findFolder_(key) {
-  return key ? getFolders_().find(f => f.key === key) : undefined;
+function findFolder_(key, all) {
+  if (!key || (!all && hiddenKeys_(PropertiesService.getScriptProperties().getProperty('hiddenAlbums')).indexOf(key) !== -1)) return undefined;
+  return getFolders_().find(f => f.key === key);
 }
 
 /** รหัสอัลบั้มที่ส่งออกเว็บ ไม่ใช่ ID โฟลเดอร์จริง คนดูจึงเปิดโฟลเดอร์ใน Drive จากรหัสนี้ไม่ได้ */
@@ -638,7 +696,7 @@ let signature_ = null;
 /** แก้รายการที่ต้องตัดแล้วแคชเก่าใช้ไม่ได้ทันที */
 function configSignature_() {
   if (signature_ === null) {
-    const text = [CODE_VERSION, ROOT_FOLDER_ID, TRANSCRIPT].concat(SENSITIVE, HIDE_ALBUMS, DRAFT_SUBFOLDERS).map(String).join('|');
+    const text = ['v4', ROOT_FOLDER_ID, TRANSCRIPT].concat(SENSITIVE, HIDE_ALBUMS, DRAFT_SUBFOLDERS).map(String).join('|');
     signature_ = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text)).slice(0, 8);
   }
   return signature_;

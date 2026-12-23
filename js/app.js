@@ -172,13 +172,13 @@
   const isList = r => ['home', 'albums', 'latest', 'liked', 'category'].includes(r.name);
 
   // ───── คัดกรองอัลบั้ม ─────
-  const isHidden = a => ui.hidden.includes(a.id);
+  const isHidden = a => a.hidden === true || ui.hidden.includes(a.id);   // ซ่อนที่ Apps Script หรือใน settings.json
   const isPinned = a => ui.pinned.includes(a.id);
   const isEmpty = a => (api.isDemo ? !a.photos.length : a.photoCount === 0);
   /** อัลบั้มที่คนที่กำลังดูอยู่ควรเห็น: แอดมินเห็นทั้งหมด */
   const visible = () => (admin ? albums : albums.filter(a => !isHidden(a) && a.photoCount !== 0 && !(a.status === 'error' && a.photoCount == null)));
   const ADMIN_FILTERS = {
-    all: ['ทั้งหมด', () => true],
+    all: ['ที่แสดง', a => !isHidden(a)],
     hidden: ['ที่ซ่อน', isHidden],
     empty: ['ไม่มีรูป', isEmpty],
     pinned: ['ปักหมุด', isPinned],
@@ -682,9 +682,10 @@
     const d = t.dataset;
     if (d.like) toggleLike(d.like);
     else if (d.hide || d.pin) {
-      settings.toggle(d.hide ? 'hidden' : 'pinned', d.hide || d.pin);
+      if (d.hide) { toggleHidden(d.hide, t); return; }
+      settings.toggle('pinned', d.pin);
       refreshUi(true);
-      const again = document.querySelector(d.hide ? `[data-hide="${CSS.escape(d.hide)}"]` : `[data-pin="${CSS.escape(d.pin)}"]`);
+      const again = document.querySelector(`[data-pin="${CSS.escape(d.pin)}"]`);
       if (again) again.focus({ preventScroll: true });
     }
     else if (d.adminFilter) setAdminFilter(d.adminFilter);
@@ -768,7 +769,9 @@
   }
   /** ใช้ค่าตั้งค่าล่าสุดกับหน้าเว็บ (keep = อยู่หน้าเดิม ไม่ย้อนไปหน้า 1) */
   function refreshUi(keep) {
+    const was = admin;
     admin = window.SkpAdmin.isIn();
+    api.setAdmin(admin);
     ui = settings.current(admin);
     settings.applyTheme(ui);
     const switched = useApi();
@@ -777,10 +780,45 @@
     if (!keep) { page = 1; extraPages = 0; }
     const r = route();
     if (switched) { notice(''); render(); load(); return; }
+    if (admin && !was && api.canPublish) load(true);   // โหลดอัลบั้มที่ซ่อนไว้มาให้แอดมินเห็นด้วย
     if (r.name === 'album' && keep) {            // ไม่โหลดรูปใหม่ แค่เปลี่ยนปุ่ม
-      document.querySelectorAll('[data-hide]').forEach(b => { b.textContent = ui.hidden.includes(b.dataset.hide) ? 'แสดง' : 'ซ่อน'; });
+      document.querySelectorAll('#pageView [data-hide]').forEach(b => { const a = albums.find(x => x.id === b.dataset.hide); if (a) { b.disabled = false; b.textContent = isHidden(a) ? 'แสดง' : 'ซ่อน'; b.setAttribute('aria-pressed', isHidden(a)); } });
       document.querySelectorAll('[data-pin]').forEach(b => { b.textContent = ui.pinned.includes(b.dataset.pin) ? 'เลิกปักหมุด' : 'ปักหมุด'; });
     } else render();
+  }
+  let toastTimer;
+  function toast(text, undoId) {
+    $('#toast').innerHTML = `<span>${esc(text)}</span>${undoId ? `<button type="button" class="shrink-0 font-semibold underline" data-hide="${esc(undoId)}">เลิกทำ</button>` : ''}`;
+    $('#toast').hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 9000);
+  }
+  /** มีรหัส = บันทึกที่ Apps Script มีผลกับทุกคนทันที   ไม่มีรหัส = ฉบับร่างในเบราว์เซอร์นี้ */
+  async function toggleHidden(id, button) {
+    const a = albums && albums.find(x => x.id === id);
+    if (!a || !admin) return;
+    const hide = !isHidden(a);
+    if (api.canPublish) {
+      button.disabled = true;
+      button.textContent = 'กำลังบันทึก';
+      try {
+        if (hide || a.hidden) await api.setHidden([id], hide);
+      } catch (err) {
+        refreshUi(true);
+        toast(`${hide ? 'ยังซ่อนไม่สำเร็จ' : 'ยังแสดงไม่สำเร็จ'}: ${err.message}`);
+        return;
+      }
+      if (hide) a.hidden = true; else delete a.hidden;
+      api.keepAlbums(albums);
+      if (!hide && ui.hidden.includes(id)) {
+        settings.toggle('hidden', id);
+        toast('อัลบั้มนี้ถูกซ่อนไว้ใน settings.json ด้วย ให้ Export แล้วอัปโหลดทับใน repo ทุกคนจึงจะเห็น', id);
+      } else toast(hide ? `ซ่อน "${a.title}" จากทุกคนแล้ว` : `แสดง "${a.title}" ให้ทุกคนแล้ว`, id);
+    } else {
+      settings.toggle('hidden', id);
+      toast(hide ? 'ซ่อนเฉพาะในเบราว์เซอร์นี้ คนอื่นยังเห็นอยู่ ใส่รหัสเผยแพร่ในแผงแอดมินเพื่อซ่อนจากทุกคน' : 'แสดงแล้วเฉพาะในเบราว์เซอร์นี้', id);
+    }
+    refreshUi(true);
   }
   function setAdminFilter(key) {
     adminFilter = key;
@@ -790,6 +828,19 @@
 
   window.SkpAdmin.init({
     refresh: () => refreshUi(false),
+    /** ตรวจรหัส แล้วย้ายรายการซ่อนที่ค้างในเบราว์เซอร์นี้ขึ้นไปให้มีผลกับทุกคน */
+    async publishHidden(key) {
+      await api.saveKey(key);
+      const published = settings.current(false).hidden;
+      const mine = settings.current(true).hidden.filter(id => !published.includes(id) && albums.some(a => a.id === id));
+      if (mine.length) {
+        await api.setHidden(mine, true);
+        settings.update({ hidden: settings.current(true).hidden.filter(id => !mine.includes(id)) });
+      }
+      await load(true);
+      refreshUi(true);
+      return mine.length;
+    },
     filter: setAdminFilter,
     skipped: () => skipped,
     counts: () => Object.fromEntries(Object.entries(ADMIN_FILTERS).map(([k, [, test]]) => [k, albums ? num(albums.filter(test).length) : ''])),
@@ -803,6 +854,7 @@
   });
   $('#profileBtn').addEventListener('click', () => window.SkpAdmin.open());
 
+  api.setAdmin(admin);
   settings.applyTheme(ui);
   useApi();
   renderFrame();
