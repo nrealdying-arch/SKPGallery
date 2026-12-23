@@ -7,7 +7,7 @@ window.SKP_CONFIG = {
      เว้นว่างหรือเชื่อมต่อไม่ได้ = แสดงข้อมูลตัวอย่าง   ถ้า settings.json มี apiUrl จะใช้ค่านั้นก่อน
      ลิงก์นี้เปิดเผยได้ แต่ห้ามใส่ Folder ID, token หรือรหัสผ่านในไฟล์นี้ เพราะทุกคนอ่านได้
      Folder ID ใส่ที่ ROOT_FOLDER_ID ในหน้า Apps Script เท่านั้น */
-  API_URL: 'https://script.google.com/macros/s/AKfycbwkej84hWaYxSzmZsiSvXUoXODLTnPKfMXwoucAm-8DD39jEKFK0VhXYBeGdlFrRMOE/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbwZMKWxnlvwd60e6XIe7c3FvThOKREslCGq4ivaAiP2993fUwjo64GbFis7AbWl4_SB/exec',
 
   SCHOOL_NAME: 'โรงเรียนนวมินทราชินูทิศ สวนกุหลาบวิทยาลัย ปทุมธานี',
   PAGE_SIZE: 12,                // จำนวนอัลบั้มต่อหน้า
