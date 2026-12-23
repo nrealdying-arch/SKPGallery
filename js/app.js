@@ -50,7 +50,9 @@
     if (a.status === 'error' && a.photoCount == null) return 'อ่านอัลบั้มไม่ได้';
     if (a.photoCount == null) return api.isDemo ? 'ตัวอย่าง' : 'กำลังนับรูป';
     const shown = shownCount(a);
-    return shown < a.photoCount ? `คัด ${num(shown)} จาก ${num(a.photoCount)} รูป` : num(a.photoCount) + ' รูป';
+    // ข้อมูลตัวอย่างบางอัลบั้มใส่รูปไว้ไม่ครบ ต้องไม่เรียกว่าคัดแล้ว
+    const word = api.isDemo && shown < Math.min(window.SkpSelect.MIN, a.photoCount) ? 'ตัวอย่าง' : 'คัด';
+    return shown < a.photoCount ? `${word} ${num(shown)} จาก ${num(a.photoCount)} รูป` : num(a.photoCount) + ' รูป';
   };
 
   /** หมวดที่ไม่รู้จักให้เป็น "ทั่วไป" เพื่อไม่ให้อัลบั้มหายจากทุกปุ่มกรอง */
