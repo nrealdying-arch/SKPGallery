@@ -22,7 +22,10 @@
   let photos = [], current = 0;    // รูปของอัลบั้มที่เปิดอยู่
   let warning = null;              // permissionWarning จาก API
   let albumRequest = null;         // AbortController ของอัลบั้มที่กำลังโหลด
-  let admin = api.store.get('skp:admin', false);   // แค่แสดงคำเตือนเพิ่ม ไม่ได้ให้สิทธิ์อะไร
+  const settings = window.SkpSettings;
+  let admin = window.SkpAdmin.isIn();   // แค่เปลี่ยนสิ่งที่แสดง ไม่ใช่สิทธิ์ความปลอดภัย (ดู js/admin.js)
+  let ui = settings.current(admin);     // ธีม รายการซ่อน และรายการปักหมุดที่ใช้อยู่
+  let adminFilter = 'all';
   const box = $('#lightbox'), lbImg = $('#lbImg');
   const liked = new Set(api.store.get('skp:liked', []));
 
@@ -74,12 +77,32 @@
   }
   const isList = r => ['home', 'albums', 'latest', 'liked', 'category'].includes(r.name);
 
+  // ───── คัดกรองอัลบั้ม ─────
+  const isHidden = a => ui.hidden.includes(a.id);
+  const isPinned = a => ui.pinned.includes(a.id);
+  const isEmpty = a => (api.isDemo ? !a.photos.length : a.photoCount === 0);
+  /** อัลบั้มที่คนที่กำลังดูอยู่ควรเห็น: แอดมินเห็นทั้งหมด */
+  const visible = () => (admin ? albums : albums.filter(a => !isHidden(a) && a.photoCount !== 0));
+  const ADMIN_FILTERS = {
+    all: ['ทั้งหมด', () => true],
+    hidden: ['ที่ซ่อน', isHidden],
+    empty: ['ไม่มีรูป', isEmpty],
+    pinned: ['ปักหมุด', isPinned],
+    warn: ['เตือนสิทธิ์', a => a.permissionWarning]
+  };
+  const pinnedFirst = list => {
+    const rank = a => { const i = ui.pinned.indexOf(a.id); return i < 0 ? Infinity : i; };
+    return ui.pinned.length ? list.slice().sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b))) : list;
+  };
+
   // ───── รายการอัลบั้ม ─────
   function visibleAlbums(r) {
-    let list = albums;
+    let list = visible();
+    if (admin) list = list.filter(ADMIN_FILTERS[adminFilter][1]);
     if (r.name === 'latest') list = list.slice(0, LATEST_COUNT);
     if (r.name === 'liked') list = list.filter(a => liked.has(a.id));
     if (r.name === 'category') list = list.filter(a => a.category === r.arg);
+    if (r.name !== 'latest') list = pinnedFirst(list);
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length) {
       list = list.filter(a => {
@@ -97,30 +120,39 @@
   const likeButton = (a, cls) =>
     `<button type="button" data-like="${esc(a.id)}" aria-pressed="${liked.has(a.id)}" aria-label="ถูกใจ ${esc(a.title)}" class="${cls}">${likeInner(a)}</button>`;
 
+  const adminControls = a => (admin ? `<div class="relative z-10 flex gap-2 border-t border-stone-200 p-3">
+      <button type="button" class="btn-line flex-1 !px-2" data-hide="${esc(a.id)}" aria-pressed="${isHidden(a)}">${isHidden(a) ? 'แสดง' : 'ซ่อน'}</button>
+      <button type="button" class="btn-line flex-1 !px-2" data-pin="${esc(a.id)}" aria-pressed="${isPinned(a)}">${isPinned(a) ? 'เลิกปักหมุด' : 'ปักหมุด'}</button>
+    </div>` : '');
+  const ratioClass = () => (ui.cardRatio === '16/9' ? 'aspect-video' : 'aspect-[4/3]');
+
   function card(a) {
     const c = catOf(a);
     return `<article class="group relative overflow-hidden rounded-xl bg-white shadow-soft transition duration-200 focus-within:ring-2 focus-within:ring-plum hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-lg">
-      <div class="relative aspect-[4/3] bg-gradient-to-br from-[#EADCEB] to-[#F9E6ED]">
+      <div class="relative ${ratioClass()} ${admin && isHidden(a) ? 'opacity-40' : ''} bg-gradient-to-br from-[#EADCEB] to-[#F9E6ED]">
         <span class="absolute inset-0 grid place-items-center text-plum/40">${icon('image', 'h-10 w-10')}</span>
         ${a.coverId ? imgTag(a.coverId, 640, 'relative h-full w-full object-cover', '') : ''}
-        <div class="absolute left-2 top-2 z-10 flex items-center rounded-full bg-black/60 text-xs text-white">
+        ${ui.showStats ? `<div class="absolute left-2 top-2 z-10 flex items-center rounded-full bg-black/60 text-xs text-white">
           <span class="flex items-center gap-1 py-1.5 pl-2.5 pr-1.5" title="ยอดเข้าชม">${icon('eye')}<span class="sr-only">เข้าชม</span>${num(a.views)}</span>
           ${likeButton(a, 'flex items-center gap-1 rounded-full py-1.5 pl-1.5 pr-2.5 hover:bg-white/20')}
-        </div>
+        </div>` : ''}
         <span class="absolute right-2 top-2 max-w-[56%] truncate rounded-full ${c.color} px-2.5 py-1.5 text-xs font-medium text-white">${esc(c.name)}</span>
+        ${isPinned(a) ? `<span class="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-plum shadow">${icon('pin', 'h-3.5 w-3.5')}อัลบั้มเด่น</span>` : ''}
         ${admin && a.permissionWarning ? '<span class="absolute inset-x-0 bottom-0 bg-amber-100 px-3 py-1.5 text-xs font-medium text-amber-950">บางโฟลเดอร์ยังไม่เปิดสิทธิ์</span>' : ''}
       </div>
       <div class="p-4">
         <h3 class="line-clamp-2 min-h-[3rem] font-semibold leading-6"><a href="#/album/${encodeURIComponent(a.id)}" class="outline-none after:absolute after:inset-0">${esc(a.title)}</a></h3>
         <p class="mt-1.5 text-sm text-stone-600">${dateText(a)} • ${countText(a)}</p>
+        ${admin && isHidden(a) ? '<p class="mt-1 text-sm font-medium text-red-700">ซ่อนจากผู้ใช้ทั่วไป</p>' : ''}
       </div>
+      ${adminControls(a)}
     </article>`;
   }
 
-  const skeletonCard = `<div class="overflow-hidden rounded-xl bg-white shadow-soft"><div class="skeleton aspect-[4/3]"></div><div class="space-y-3 p-4"><div class="skeleton h-4 w-4/5 rounded"></div><div class="skeleton h-3 w-1/2 rounded"></div></div></div>`;
+  const skeletonCard = () => `<div class="overflow-hidden rounded-xl bg-white shadow-soft"><div class="skeleton ${ratioClass()}"></div><div class="space-y-3 p-4"><div class="skeleton h-4 w-4/5 rounded"></div><div class="skeleton h-3 w-1/2 rounded"></div></div></div>`;
 
   function renderPills(r) {
-    const used = albums ? new Set(albums.map(a => a.category)) : null;
+    const used = albums ? new Set(visible().map(a => a.category)) : null;
     const pill = (href, text, on) => `<a class="pill" href="${href}" aria-current="${on}">${esc(text)}</a>`;
     $('#pills').innerHTML = pill(r.name === 'home' ? '#/' : '#/albums', 'ทั้งหมด (All)', r.name === 'home' || r.name === 'albums') +
       Object.entries(CATEGORIES)
@@ -131,6 +163,11 @@
   function renderList() {
     const r = route();
     renderPills(r);
+    $('#adminBar').hidden = !admin || !albums;
+    if (admin && albums) {
+      $('#adminBar').innerHTML = '<span class="font-medium">โหมดแอดมิน แสดง:</span>' + Object.entries(ADMIN_FILTERS).map(([k, [name, test]]) =>
+        `<button type="button" class="pill !px-3 !py-1.5" data-admin-filter="${k}" aria-current="${k === adminFilter}">${name} ${num(albums.filter(test).length)}</button>`).join('');
+    }
     if (failed && !albums) {
       $('#stats').textContent = '';
       $('#grid').innerHTML = `<div class="col-span-full py-12 text-center"><p class="mb-5">โหลดอัลบั้มไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง</p><button type="button" class="btn" data-reload>ลองใหม่</button></div>`;
@@ -139,12 +176,12 @@
     }
     if (!albums) {
       $('#stats').textContent = 'กำลังโหลดอัลบั้ม...';
-      $('#grid').innerHTML = skeletonCard.repeat(8);
+      $('#grid').innerHTML = skeletonCard().repeat(8);
       $('#pager').innerHTML = '';
       return;
     }
     const list = visibleAlbums(r);
-    const size = cfg.PAGE_SIZE;
+    const size = ui.pageSize;
     const pages = Math.max(1, Math.ceil(list.length / size));
     page = Math.min(page, pages);
     const last = Math.min(page + extraPages, pages);
@@ -192,7 +229,7 @@
         : `<div class="skeleton mb-6 h-9 w-2/3 rounded"></div>${photoSkeleton()}`;
       return;
     }
-    const a = albums.find(x => x.id === id);
+    const a = visible().find(x => x.id === id);
     if (!a) {
       view.innerHTML = '<div class="py-16 text-center"><p class="mb-5">ไม่พบอัลบั้มนี้ อาจถูกย้ายหรือลบไปแล้ว</p><a class="btn" href="#/albums">ดูอัลบั้มทั้งหมด</a></div>';
       return;
@@ -209,6 +246,7 @@
         </div>
         ${likeButton(a, 'flex items-center gap-2 rounded-full bg-plum px-5 py-2.5 text-white hover:bg-plum-dark')}
       </div>
+      ${admin ? `<div class="mb-5 max-w-sm rounded-xl bg-white shadow-soft">${adminControls(a)}</div>` : ''}
       <div id="photoBox">${photoSkeleton()}</div>`;
     countView(a);
     const request = albumRequest = new AbortController();
@@ -344,7 +382,7 @@
   function renderCategories() {
     $('#pageView').innerHTML = `<h1 class="mb-6 text-3xl font-bold text-plum">หมวดหมู่</h1><div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">${
       Object.entries(CATEGORIES).map(([k, c]) => {
-        const n = albums ? albums.filter(a => a.category === k).length : null;
+        const n = albums ? visible().filter(a => a.category === k).length : null;
         return `<a href="#/category/${k}" class="flex items-center gap-4 rounded-xl bg-white p-5 shadow-soft hover:shadow-lg"><span class="grid h-12 w-12 place-items-center rounded-full ${c.color} text-white">${icon('image', 'h-6 w-6')}</span><span><span class="block font-semibold">${esc(c.name)}</span><span class="text-sm text-stone-600">${n == null ? 'กำลังโหลด' : num(n) + ' อัลบั้ม'}</span></span></a>`;
       }).join('')}</div>`;
   }
@@ -375,19 +413,13 @@
       ${warnBox('<strong>ก่อนเผยแพร่:</strong> โฟลเดอร์หลักและโฟลเดอร์ย่อยทั้งหมดต้องตั้งเป็น "ทุกคนที่มีลิงก์" และ "ผู้มีสิทธิ์อ่าน" มิฉะนั้นรูปจะไม่ขึ้นบนเว็บ')}
       <h2 class="mb-1 font-semibold">ผลตรวจสิทธิ์ล่าสุด</h2>
       <p class="mb-6">${status}</p>
-      <label class="mb-8 flex items-center gap-3 rounded-xl bg-white p-4 shadow-soft"><input id="adminToggle" type="checkbox" class="h-5 w-5 accent-[#4A2346]" ${admin ? 'checked' : ''}><span>แสดงป้ายเตือนบนรูปที่เปิดไม่ได้ (เฉพาะเบราว์เซอร์นี้)</span></label>
-      <form id="tokenForm" class="mb-8"><label class="mb-1 block font-semibold" for="token">รหัสล้างแคช (CLEAR_CACHE_TOKEN)</label>
-        <div class="flex gap-2"><input id="token" type="password" autocomplete="off" class="h-11 min-w-0 flex-1 rounded-lg border border-stone-300 px-3" value="${esc(api.store.get('skp:token', ''))}"><button class="btn !py-2">บันทึก</button></div>
-        <p id="tokenMsg" class="mt-1 text-sm text-stone-600" role="status">ใส่เฉพาะเมื่อตั้งรหัสไว้ใน Apps Script เก็บในเบราว์เซอร์นี้เท่านั้น</p></form>
       <h2 class="mb-2 font-semibold">วิธีตรวจใน Google Drive</h2>
       <ol class="list-decimal space-y-2 pl-6 leading-7">
         <li>คลิกขวาที่โฟลเดอร์ เลือก "แชร์" แล้วดูหัวข้อ "การเข้าถึงทั่วไป"</li>
         <li>เลือก "ทุกคนที่มีลิงก์" และบทบาท "ผู้มีสิทธิ์อ่าน" ห้ามใช้ "เอดิเตอร์" เพราะใครก็ลบหรือแก้รูปได้</li>
         <li>เปิดลิงก์โฟลเดอร์ในหน้าต่างไม่ระบุตัวตน ถ้าเห็นรูปโดยไม่ต้องล็อกอิน แสดงว่าใช้ได้</li>
       </ol>
-      <p class="mt-6 text-sm text-stone-600">หน้านี้ไม่มีข้อมูลลับและไม่ให้สิทธิ์แก้ไขใดๆ</p></div>`;
-    $('#adminToggle').addEventListener('change', e => { admin = e.target.checked; api.store.set('skp:admin', admin); });
-    $('#tokenForm').addEventListener('submit', e => { e.preventDefault(); api.store.set('skp:token', $('#token').value.trim()); $('#tokenMsg').textContent = 'บันทึกแล้ว'; });
+      </div>`;
   }
 
   const SOCIAL_ICONS = {
@@ -428,7 +460,8 @@
     else if (r.name === 'categories') renderCategories();
     else if (r.name === 'about') renderAbout();
     else if (r.name === 'contact') renderContact();
-    else if (r.name === 'admin') renderAdmin();
+    else if (r.name === 'admin' && admin) renderAdmin();
+    else if (r.name === 'admin') { location.replace('#/'); window.SkpAdmin.open(); }
     else location.replace('#/');
   }
 
@@ -455,10 +488,17 @@
   $('#menuBtn').addEventListener('click', () => menu($('#nav').classList.contains('hidden')));
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-like],[data-page],[data-more],[data-photo],[data-reload],[data-retry],[data-back],a[href^="#/album/"]');
+    const t = e.target.closest('[data-like],[data-page],[data-more],[data-photo],[data-reload],[data-retry],[data-back],[data-hide],[data-pin],[data-admin-filter],a[href^="#/album/"]');
     if (!t) return;
     const d = t.dataset;
     if (d.like) toggleLike(d.like);
+    else if (d.hide || d.pin) {
+      settings.toggle(d.hide ? 'hidden' : 'pinned', d.hide || d.pin);
+      refreshUi(true);
+      const again = document.querySelector(d.hide ? `[data-hide="${CSS.escape(d.hide)}"]` : `[data-pin="${CSS.escape(d.pin)}"]`);
+      if (again) again.focus({ preventScroll: true });
+    }
+    else if (d.adminFilter) setAdminFilter(d.adminFilter);
     else if (d.page) { page = Number(d.page); extraPages = 0; renderList(); $('#pills').scrollIntoView({ block: 'center' }); }
     else if ('more' in d) { extraPages++; renderList(); }
     else if (d.photo) showPhoto(Number(d.photo));
@@ -507,18 +547,42 @@
   }
   let cachedAt = null;
 
-  $('#refreshBtn').hidden = api.isDemo;
-  $('#refreshBtn').addEventListener('click', async e => {
-    const b = e.currentTarget;
-    b.disabled = true;
-    b.textContent = 'กำลังรีเฟรช...';
-    const cleared = await api.clearCache();
-    await load(true);
-    b.disabled = false;
-    b.textContent = 'รีเฟรชข้อมูล';
-    if (!failed && !cleared) notice('โหลดข้อมูลใหม่แล้ว แต่แคชฝั่ง Apps Script ยังไม่ถูกล้าง อัลบั้มที่เพิ่งเพิ่มจะขึ้นภายใน 5 นาที');
-  });
+  /** ใช้ค่าตั้งค่าล่าสุดกับหน้าเว็บ (keep = อยู่หน้าเดิม ไม่ย้อนไปหน้า 1) */
+  function refreshUi(keep) {
+    admin = window.SkpAdmin.isIn();
+    ui = settings.current(admin);
+    settings.applyTheme(ui);
+    if (!admin) adminFilter = 'all';
+    if (!keep) { page = 1; extraPages = 0; }
+    const r = route();
+    if (r.name === 'album' && keep) {            // ไม่โหลดรูปใหม่ แค่เปลี่ยนปุ่ม
+      document.querySelectorAll('[data-hide]').forEach(b => { b.textContent = ui.hidden.includes(b.dataset.hide) ? 'แสดง' : 'ซ่อน'; });
+      document.querySelectorAll('[data-pin]').forEach(b => { b.textContent = ui.pinned.includes(b.dataset.pin) ? 'เลิกปักหมุด' : 'ปักหมุด'; });
+    } else render();
+  }
+  function setAdminFilter(key) {
+    adminFilter = key;
+    page = 1; extraPages = 0;
+    if (isList(route())) renderList(); else location.hash = '#/albums';
+  }
 
+  window.SkpAdmin.init({
+    refresh: () => refreshUi(false),
+    filter: setAdminFilter,
+    counts: () => Object.fromEntries(Object.entries(ADMIN_FILTERS).map(([k, [, test]]) => [k, albums ? num(albums.filter(test).length) : ''])),
+    async reload() {
+      const cleared = await api.clearCache();
+      await load(true);
+      if (api.isDemo) return 'ล้างแคชในเบราว์เซอร์แล้ว ยังไม่ได้เชื่อม Apps Script';
+      if (failed) return 'ล้างแคชในเบราว์เซอร์แล้ว แต่เชื่อมต่อ Apps Script ไม่ได้';
+      return cleared ? 'ล้างแคชทุกชั้นและโหลดข้อมูลใหม่แล้ว' : 'โหลดข้อมูลใหม่แล้ว แต่ Apps Script ไม่ได้ล้างแคช ตรวจรหัสล้างแคช หรือรอ 1 นาทีแล้วลองใหม่';
+    }
+  });
+  $('#profileBtn').addEventListener('click', () => window.SkpAdmin.open());
+
+  settings.applyTheme(ui);
   renderFrame();
-  load();
+  render();
+  // ต้องรู้รายการซ่อนก่อนแสดงอัลบั้ม
+  settings.load().then(() => { ui = settings.current(admin); settings.applyTheme(ui); load(); });
 })();

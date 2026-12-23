@@ -110,10 +110,10 @@ function albumsResponse_() {
   getFolders_().forEach(f => {
     const s = readStat_(props, f.key);
     if (s) blockedFolders += s.blocked;
-    if (s && s.count === 0) {                 // ไม่มีรูปให้คนทั่วไปดู (มีแต่วิดีโอ หรือยังไม่เปิดสิทธิ์)
-      if (s.blocked) closedAlbums++;
+    if (s && s.count === 0 && s.blocked) {    // ยังไม่เปิดสิทธิ์ทั้งอัลบั้ม ไม่ส่งชื่อออกไป
+      closedAlbums++;
       return;
-    }
+    }                                         // ไม่มีรูปเลย (photoCount = 0) หน้าเว็บแสดงให้แอดมินเท่านั้น
     if (s && s.blocked) partial.push(f.key);
     albums.push({
       id: f.key, title: f.title, category: f.category, date: f.date, dateEnd: f.dateEnd,

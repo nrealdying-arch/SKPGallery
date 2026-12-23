@@ -97,12 +97,12 @@
       const hit = url && readCache('albums');
       if (hit) writeCache('albums', { ...hit.payload, albums }, hit.fetchedAt);
     },
-    /** ล้างแคชทั้งฝั่งเว็บและ Apps Script คืน false ถ้าเซิร์ฟเวอร์ไม่ยอมล้างให้ */
+    /** ล้างแคช 2 ชั้นฝั่งเว็บเสมอ และขอให้ Apps Script ล้างด้วย คืน false ถ้าเซิร์ฟเวอร์ไม่ล้างให้ */
     async clearCache() {
+      dropCache();
+      if (!url) return false;
       const token = store.get('skp:token', '');
-      const ok = await call(token ? { action: 'clearCache', token } : { action: 'clearCache' }).then(() => true, () => false);
-      if (ok) dropCache();
-      return ok;
+      return call(token ? { action: 'clearCache', token } : { action: 'clearCache' }).then(() => true, () => false);
     },
     view: id => (url ? call({ action: 'view', id }).then(r => r.value) : Promise.resolve(null)),
     like: (id, on) => (url ? call({ action: 'like', id, on: on ? 1 : 0 }).then(r => r.value) : Promise.resolve(null)),

@@ -9,6 +9,8 @@
 |---|---|
 | `index.html` | โครงหน้าเว็บ |
 | `js/config.js` | **ไฟล์เดียวที่ต้องแก้:** ลิงก์ API โลโก้ ข้อมูลติดต่อ โซเชียล |
+| `settings.json` | ธีม รายการซ่อน และรายการปักหมุดที่ทุกคนเห็น (Export จากแผงแอดมิน) |
+| `js/settings.js`, `js/admin.js` | ฉบับร่างของแอดมิน และแผงแอดมิน |
 | `js/api.js` | เรียก Apps Script และแคช 2 ชั้น |
 | `js/app.js` | การแสดงผลและการทำงานทั้งหมด |
 | `js/demo-data.js` | ข้อมูลตัวอย่าง |
@@ -47,7 +49,7 @@
 ปรับได้ที่ต้นไฟล์ `Code.gs`: `HIDE_ALBUMS` (อัลบั้มที่ไม่แสดง), `SKIP_SUBFOLDERS`, `CATEGORY_RULES`
 ระบุหมวดเองได้ในชื่อโฟลเดอร์ เช่น `69-12-19 [กีฬาสี] แข่งขันกีฬาสีครู`
 
-**รหัสล้างแคช (ไม่บังคับ):** Project Settings → Script Properties → เพิ่ม `CLEAR_CACHE_TOKEN` แล้วใส่รหัสเดียวกันที่หน้า `#/admin` ของเว็บ ถ้าไม่ตั้ง ใครก็กดล้างได้ แต่จำกัดนาทีละครั้ง
+**รหัสล้างแคช (ไม่บังคับ):** Project Settings → Script Properties → เพิ่ม `CLEAR_CACHE_TOKEN` แล้วใส่รหัสเดียวกันในแผงแอดมินของเว็บ ถ้าไม่ตั้ง ใครก็กดล้างได้ แต่จำกัดนาทีละครั้ง
 
 ## 3. ขึ้น GitHub Pages
 
@@ -57,7 +59,7 @@
 2. push เข้า `main` แล้ว `.github/workflows/deploy.yml` จะคอมไพล์ CSS และเผยแพร่ให้เอง ดูผลได้ที่แท็บ Actions
 3. เปิด https://nrealdying-arch.github.io/SKPGallery/
 
-workflow ส่งขึ้นเว็บเฉพาะ `index.html`, `assets/` และ `js/` (`.nojekyll` มีไว้เผื่อเปลี่ยนไป deploy จาก branch)
+workflow ส่งขึ้นเว็บเฉพาะ `index.html`, `settings.json`, `assets/` และ `js/` (`.nojekyll` มีไว้เผื่อเปลี่ยนไป deploy จาก branch)
 ทุก path เป็นแบบ relative จึงใช้กับ subpath ได้เลย
 Vercel: Import repository → Framework Preset: **Other** → ใน Build and Output Settings ให้ Override **Build Command** เป็นค่าว่าง และ **Output Directory** เป็น `.` → Deploy
 
@@ -80,7 +82,7 @@ Vercel: Import repository → Framework Preset: **Other** → ใน Build and O
 - **API:** เปิด `<ลิงก์ /exec>?action=albums` ต้องได้ JSON ที่ขึ้นต้นด้วย `{"ok":true`
 - **ไม่มี preflight:** กรอง `exec` ต้องเห็นเฉพาะ GET (302 แล้ว 200) ไม่มี OPTIONS
 - **แคช:** โหลดหน้าซ้ำภายใน 20 นาที ต้องไม่มีคำขอ `action=albums`
-- **ล้างแคช:** กด "รีเฟรชข้อมูล" ต้องเห็น `clearCache` ตามด้วย `albums`
+- **ล้างแคช:** ล็อกอินแอดมินแล้วกด "รีเฟรชข้อมูล (clearCache)" ต้องเห็น `clearCache` ตามด้วย `albums`
 - **ยกเลิกคำขอ:** เปิดอัลบั้มแล้วรีบกดกลับ คำขอ `action=album` ต้องขึ้น (canceled) ส่วนการค้นหาและเปลี่ยนหมวดกรองในเครื่อง ไม่ส่งคำขอใหม่
 - **Lazy loading:** กรอง Img แล้วเลื่อนลง รูปจะทยอยโหลด
 - **สิทธิ์รูป:** เปิด `https://lh3.googleusercontent.com/d/<FILE_ID>=w600` ในหน้าต่างไม่ระบุตัวตน
@@ -89,6 +91,6 @@ Vercel: Import repository → Framework Preset: **Other** → ใน Build and O
 
 - **ขึ้น CORS error:** ส่วนใหญ่เป็นเพราะ Web App ไม่ได้ตั้งเป็น Anyone หรือสคริปต์ error แล้วส่งหน้า HTML กลับมา `ContentService` ตั้ง `Access-Control-Allow-Origin` เองไม่ได้ Google เป็นผู้ใส่ให้เมื่อสคริปต์ตอบสำเร็จ
 - **ไม่มีตัวเลือก Anyone:** บัญชีโรงเรียนอาจถูกผู้ดูแลระบบจำกัด ให้ผู้ดูแลเปิดให้
-- **บางรูปไม่ขึ้น:** เปิด `#/admin` แล้วเปิดโหมดป้ายเตือน รูปที่เปิดไม่ได้จะมีป้ายกำกับ ถ้าเป็นทุกรูปพร้อมกัน อาจเป็น Google จำกัดการโหลดชั่วคราว
+- **บางรูปไม่ขึ้น:** ล็อกอินแอดมินแล้วเปิดอัลบั้มนั้น รูปที่เปิดไม่ได้จะมีป้ายกำกับ ถ้าเป็นทุกรูปพร้อมกัน อาจเป็น Google จำกัดการโหลดชั่วคราว
 - **อัลบั้มหาย:** อัลบั้มที่มีแต่วิดีโอหรือไม่มีรูปจะไม่แสดง และดู `HIDE_ALBUMS`
 - **แก้คลาส Tailwind:** รัน `npm install` แล้ว `npm run css`

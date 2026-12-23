@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 @layer base {
+  :root { --plum: 74 35 70; --plum-dark: 53 25 50; }  /* ปรับได้จากแผงแอดมิน */
   [hidden] { display: none !important; }
   :focus-visible { outline: 3px solid #A05C98; outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) {
@@ -16,6 +17,9 @@
   .pill { @apply shrink-0 whitespace-nowrap rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:border-plum hover:text-plum aria-[current=true]:border-plum aria-[current=true]:bg-plum aria-[current=true]:text-white; }
   .page-btn { @apply grid h-10 min-w-10 place-items-center rounded-lg px-2 text-sm font-medium text-stone-700 hover:bg-plum/10 disabled:opacity-35 disabled:hover:bg-transparent aria-[current=page]:bg-plum aria-[current=page]:text-white; }
   .btn { @apply inline-flex items-center justify-center gap-2 rounded-full bg-plum px-7 py-3 font-medium text-white hover:bg-plum-dark; }
+  .btn-line { @apply inline-flex items-center justify-center rounded-full border border-plum/40 bg-white px-4 py-2 text-sm font-medium text-plum hover:bg-plum hover:text-white; }
+  .field { @apply h-11 w-full rounded-lg border border-stone-400 bg-white px-3; }
+  .field-label { @apply mb-1 block text-sm font-medium; }
   .lb-btn { @apply grid h-11 w-11 shrink-0 place-items-center rounded-full text-white hover:bg-white/20 disabled:invisible; }
   .skeleton { @apply animate-pulse bg-stone-200; }
 }

@@ -59,6 +59,10 @@ logs/
 *.max
 *.skp
 
+# settings.json ที่ดาวน์โหลดซ้ำจากแผงแอดมิน
+settings (*).json
+settings-*.json
+
 # ระบบปฏิบัติการ / editor
 .DS_Store
 ._*

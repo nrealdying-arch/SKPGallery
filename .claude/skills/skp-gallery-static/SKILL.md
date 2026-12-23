@@ -16,6 +16,9 @@ description: ดูแลและพัฒนาเว็บ SKP GALLERY แก
 | `js/config.js` | ค่าที่ผู้ดูแลแก้ได้: `API_URL`, `LOGO`, `PAGE_SIZE`, `CACHE_MINUTES`, ช่องทางติดต่อ |
 | `js/api.js` | จุดเดียวที่เรียกเครือข่ายและจัดการแคช (`window.SkpApi`) |
 | `js/app.js` | hash route, การแสดงผล, Lightbox, หน้า `#/admin` |
+| `settings.json` | ค่าที่เผยแพร่: ธีม, `hidden`, `pinned` ทุกคนเห็นเหมือนกัน |
+| `js/settings.js` | รวมฉบับเผยแพร่กับฉบับร่างใน `localStorage` และกรองค่าที่นำเข้า |
+| `js/admin.js` | แผงแอดมิน (`<dialog id="drawer">`) และ session |
 | `js/demo-data.js` | ข้อมูลตัวอย่างเมื่อ `API_URL` ว่าง |
 | `src/input.css` -> `assets/style.css` | CSS ต้นทาง -> ไฟล์ที่หน้าเว็บใช้ |
 | `apps-script/Code.gs` | JSON API (สิทธิ์อ่าน Drive เท่านั้น) |
@@ -57,7 +60,7 @@ description: ดูแลและพัฒนาเว็บ SKP GALLERY แก
 |---|---|
 | `?action=albums` | `{ ok, stats, categories, permissionWarning, albums[] }` |
 | `?action=album&id=<id>` | `{ ok, album: { photos[], permissionWarning, ... } }` |
-| `?action=clearCache` | `{ ok }` แนบ `&token=` เมื่อผู้ดูแลกรอกไว้ใน `#/admin` |
+| `?action=clearCache` | `{ ok }` แนบ `&token=` เมื่อผู้ดูแลกรอกไว้ในแผงแอดมิน |
 | `?action=view&id=<id>` และ `?action=like&id=<id>&on=1` | `{ ok, value }` |
 
 ```js
@@ -99,15 +102,23 @@ if (!data.ok) throw new Error(data.error || 'API error');
 - ลิงก์หลัก `https://lh3.googleusercontent.com/d/<id>=w<กว้าง>` ลิงก์สำรอง `https://drive.google.com/thumbnail?id=<id>&sz=w<กว้าง>`
 - โหลดไม่ได้: ลองลิงก์สำรอง 1 ครั้ง แล้วซ่อนรูป โหมดแอดมินให้แสดงป้ายเตือนแทน (`onBroken()`) และ Lightbox ต้องข้ามรูปนั้น
 
-### 5. GitHub Pages
+### 5. โหมดแอดมิน
+
+- ล็อกอินเป็น client-side gate เท่านั้น สถานะอยู่ใน `sessionStorage` ห้ามให้สิทธิ์ใดๆ ที่กระทบคนอื่นจากสถานะนี้ และห้ามเขียนรหัสผ่านเป็นข้อความตรงๆ ใน repo
+- ฉบับร่างอยู่ใน `skp_hidden_albums`, `skp_pinned_albums`, `skp_theme` ใช้เฉพาะตอนล็อกอิน ผู้ใช้ทั่วไปได้ค่าจาก `settings.json` เสมอ
+- รายการที่ผู้ใช้เห็นต้องผ่าน `visible()` ใน `js/app.js` รวมถึงสถิติ จำนวนในหมวด และลิงก์ตรงไปอัลบั้ม
+- เพิ่มค่าตั้งค่าใหม่ต้องเพิ่มใน `clean()` ของ `js/settings.js` ด้วย เพื่อกรองไฟล์ที่นำเข้า
+- สีหลักใช้ตัวแปร CSS `--plum` ห้ามเขียนรหัสสีตรงๆ ในคลาส
+
+### 6. GitHub Pages
 
 - ใช้ path แบบ `./` เสมอ ห้ามขึ้นต้นด้วย `/` เพราะเว็บอยู่ใต้ `/<repo>/`
 - ใช้ hash route (`#/album/<id>`) เพราะ Pages ไม่มี rewrite
-- push เข้า `main` แล้ว `.github/workflows/deploy.yml` จะ build และเผยแพร่เอง โดยส่งเฉพาะ `index.html`, `assets/`, `js/` ถ้าเพิ่มโฟลเดอร์ที่หน้าเว็บใช้ ต้องแก้ขั้น Collect ใน workflow ด้วย
+- push เข้า `main` แล้ว `.github/workflows/deploy.yml` จะ build และเผยแพร่เอง โดยส่งเฉพาะ `index.html`, `settings.json`, `assets/`, `js/` ถ้าเพิ่มโฟลเดอร์ที่หน้าเว็บใช้ ต้องแก้ขั้น Collect ใน workflow ด้วย
 - คง `.nojekyll` และ `index.html` ไว้ที่ root
 - เพิ่มหรือเปลี่ยนคลาส Tailwind แล้วรัน `npm install` และ `npm run css` จากนั้น commit `assets/style.css`
 
-### 6. เช็กลิสต์ก่อน push
+### 7. เช็กลิสต์ก่อน push
 
 รันในเทอร์มินัล:
 
@@ -126,7 +137,9 @@ grep -rniE 'AIza[0-9A-Za-z_-]{30}|(token|secret|password) *[:=] *["'"'"'][^"'"'"
 - [ ] Console ไม่มี error
 - [ ] Network: คำขอ `exec` เป็น GET ไม่มี OPTIONS และจบที่ 200
 - [ ] โหลดซ้ำภายในอายุแคช: ไม่มีคำขอ `action=albums`
-- [ ] กด "รีเฟรชข้อมูล": เห็น `clearCache` ตามด้วย `albums`
+- [ ] ไม่ล็อกอิน: ไม่เห็นปุ่มแอดมินและอัลบั้มที่ซ่อน
+- [ ] ล็อกอิน: ซ่อน ปักหมุด ปรับธีม Export แล้ว Import กลับได้ค่าเดิม
+- [ ] กด "รีเฟรชข้อมูล (clearCache)" ในแผงแอดมิน: เห็น `clearCache` ตามด้วย `albums`
 - [ ] เปิดอัลบั้มแล้วรีบกลับ: คำขอขึ้น (canceled) และไม่มีข้อความ error
 - [ ] ตั้งเป็น Offline: ยังเห็นข้อมูลจากแคชพร้อมคำเตือน
 - [ ] กรอง Img แล้วเลื่อน: รูปทยอยโหลด และกรอบไม่ขยับ
@@ -152,5 +165,5 @@ grep -rniE 'AIza[0-9A-Za-z_-]{30}|(token|secret|password) *[:=] *["'"'"'][^"'"'"
 - **ID โฟลเดอร์หลัก:** repo เป็นสาธารณะ ให้ใช้ `PUT_FOLDER_ID_HERE` ใน repo และใส่ ID จริงเฉพาะในหน้า Apps Script
 - **สิทธิ์ Drive:** ต้องเป็น "ทุกคนที่มีลิงก์" + "ผู้มีสิทธิ์อ่าน" ห้ามเป็นเอดิเตอร์
 - **รูปเสียพร้อมกันหลายรูป:** อาจเป็น Google จำกัดการโหลดชั่วคราว (429) ไม่ใช่เรื่องสิทธิ์เสมอไป
-- **`#/admin` ไม่ใช่ระบบล็อกอิน:** ห้ามแสดงข้อมูลลับในหน้านี้ token ที่กรอกเก็บใน `localStorage` ของผู้ดูแลเท่านั้น
+- **โหมดแอดมินไม่ใช่ระบบรักษาความปลอดภัย:** ห้ามแสดงข้อมูลลับในแผงแอดมินหรือ `#/admin` token ที่กรอกเก็บใน `localStorage` ของผู้ดูแลเท่านั้น
 - **repo เป็นสาธารณะ:** ห้ามเขียนข้อมูลลับในไฟล์ใดๆ แม้ไฟล์นั้นจะไม่ถูกส่งขึ้นเว็บ

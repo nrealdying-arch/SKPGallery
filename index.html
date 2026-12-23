@@ -47,9 +47,9 @@
           <svg class="icon absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500"><use href="#i-search"/></svg>
           <input data-search type="search" placeholder="ค้นหา" class="h-10 w-36 rounded-full border border-stone-300 bg-white pl-9 pr-3 text-sm focus:border-plum focus:outline-none focus:ring-2 focus:ring-plum/25 xl:w-44">
         </label>
-        <a href="#/liked" title="อัลบั้มที่ถูกใจ" aria-label="อัลบั้มที่ฉันถูกใจ" class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-plum text-white hover:bg-plum-dark">
+        <button id="profileBtn" type="button" title="โปรไฟล์" aria-label="เปิดแผงโปรไฟล์และแอดมิน" class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-plum text-white hover:bg-plum-dark">
           <svg class="icon h-5 w-5"><use href="#i-user"/></svg>
-        </a>
+        </button>
         <button id="menuBtn" type="button" aria-label="เปิดเมนู" aria-expanded="false" aria-controls="nav" class="grid h-10 w-10 place-items-center rounded-full text-plum hover:bg-plum/10 lg:hidden">
           <svg class="icon h-6 w-6"><use href="#i-menu"/></svg>
         </button>
@@ -74,10 +74,8 @@
     <section id="listView">
       <h2 id="listTitle" class="pb-5 pt-10 text-3xl font-bold text-plum"></h2>
       <div id="pills" role="group" aria-label="กรองตามหมวดหมู่" class="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:flex-wrap sm:px-0 lg:justify-center"></div>
-      <div class="mb-6 mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
-        <p id="stats" class="min-h-6 text-center text-stone-600" aria-live="polite"></p>
-        <button id="refreshBtn" type="button" class="rounded-lg px-3 py-2 text-sm font-medium text-plum underline-offset-4 hover:underline disabled:opacity-50">รีเฟรชข้อมูล</button>
-      </div>
+      <p id="stats" class="mb-6 mt-4 min-h-6 text-center text-stone-600" aria-live="polite"></p>
+      <div id="adminBar" hidden class="mb-6 flex flex-wrap items-center justify-center gap-2 rounded-lg bg-amber-100 px-4 py-2 text-sm text-amber-950"></div>
       <p id="notice" hidden role="status" class="mb-6 rounded-lg bg-amber-100 px-4 py-3 text-center text-sm text-amber-950"></p>
       <div id="grid" class="grid grid-cols-1 gap-6 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"></div>
       <div id="pager" class="mt-10 grid items-center gap-5 lg:grid-cols-[1fr_auto_1fr]"></div>
@@ -110,6 +108,16 @@
     </div>
   </dialog>
 
+  <dialog id="drawer" aria-labelledby="drawerTitle" class="m-0 ml-auto h-dvh max-h-none w-full max-w-md bg-white p-0 text-stone-800 shadow-2xl backdrop:bg-black/40">
+    <div class="flex h-full flex-col">
+      <div class="flex items-center justify-between border-b border-stone-200 px-5 py-3">
+        <h2 id="drawerTitle" class="text-lg font-bold text-plum">โปรไฟล์</h2>
+        <button id="drawerClose" type="button" aria-label="ปิด" class="grid h-10 w-10 place-items-center rounded-full hover:bg-plum/10"><svg class="icon h-5 w-5"><use href="#i-x"/></svg></button>
+      </div>
+      <div id="drawerBody" class="min-h-0 flex-1 overflow-y-auto p-5"></div>
+    </div>
+  </dialog>
+
   <!-- ไอคอนเส้น -->
   <svg class="hidden" aria-hidden="true">
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
@@ -119,6 +127,7 @@
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5S3 15 3 8.8A4.8 4.8 0 0 1 12 6.5a4.8 4.8 0 0 1 9 2.3c0 6.2-9 11.7-9 11.7z"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 4 4 3-3 4 4"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
     <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
     <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v6M8 11h6"/></symbol>
@@ -128,6 +137,8 @@
   <script src="./js/config.js"></script>
   <script src="./js/demo-data.js"></script>
   <script src="./js/api.js"></script>
+  <script src="./js/settings.js"></script>
+  <script src="./js/admin.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>
