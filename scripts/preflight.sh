@@ -31,6 +31,9 @@ if [ -n "$bad" ]; then echo "$bad"; fail=1; else echo "ไม่พบ"; fi
 
 echo; echo "== ค่าที่ดูเหมือนรหัสลับ"
 secret=$(git -c core.quotepath=off ls-files -co --exclude-standard -z | xargs -0 grep -IlE 'AIza[0-9A-Za-z_-]{35}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{40}|GOCSPX-[0-9A-Za-z_-]{20}|-----BEGIN [A-Z ]*PRIVATE KEY-----' 2>/dev/null)
+# รหัสจาก createAdminKey() เป็น UUID   Folder ID จริงใส่ได้เฉพาะในหน้า Apps Script
+admin=$(git -c core.quotepath=off ls-files -co --exclude-standard -z | xargs -0 grep -IlE "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|ROOT_FOLDER_ID = '[A-Za-z0-9-][A-Za-z0-9_-]{24,}'" 2>/dev/null)
+secret=$(printf '%s\n%s\n' "$secret" "$admin" | sed '/^$/d' | sort -u)
 if [ -n "$secret" ]; then echo "$secret"; fail=1; else echo "ไม่พบ"; fi
 
 echo; echo "== ไฟล์ที่จะ git add"
