@@ -6,5 +6,6 @@
   "showStats": true,
   "hidden": [],
   "pinned": [],
-  "photos": {}
+  "photos": {},
+  "apiUrl": ""
 }

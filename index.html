@@ -61,7 +61,12 @@
   </header>
 
   <main id="main" class="mx-auto w-full max-w-7xl flex-1 px-4 pb-16 sm:px-6">
-    <p id="demoNote" hidden class="mt-4 rounded-lg bg-amber-100 px-4 py-2 text-sm text-amber-950">กำลังแสดงข้อมูลตัวอย่าง ใส่ลิงก์ Apps Script ใน <code>js/config.js</code> เพื่อดึงอัลบั้มจริงทั้งหมด</p>
+    <div id="demoNote" hidden class="mx-auto mt-3 flex w-fit max-w-full items-center gap-2 rounded-3xl bg-white/90 py-1 pl-4 pr-1 text-sm text-slate-700 shadow-sm">
+      <span id="noteDot" aria-hidden="true"></span>
+      <p id="demoText" role="status" class="py-1.5 pr-2"></p>
+      <button id="noteAction" type="button" hidden class="shrink-0 rounded-full px-3 py-1.5 font-medium text-brand hover:bg-brand/10 disabled:opacity-50"></button>
+      <button id="demoClose" type="button" aria-label="ปิดข้อความนี้" class="grid h-8 w-8 shrink-0 place-items-center rounded-full hover:bg-brand/10"><svg class="icon h-4 w-4"><use href="#i-x"/></svg></button>
+    </div>
 
     <section id="hero" class="py-12 text-center sm:py-16">
       <h1 class="hero-title text-4xl font-bold text-brand sm:text-6xl">SKP GALLERY</h1>
@@ -145,6 +150,7 @@
   <script src="./js/demo-data.js?v=dev"></script>
   <script src="./js/api.js?v=dev"></script>
   <script src="./js/settings.js?v=dev"></script>
+  <script src="./js/select.js?v=dev"></script>
   <script src="./js/curation.js?v=dev"></script>
   <script src="./js/admin.js?v=dev"></script>
   <script src="./js/app.js?v=dev"></script>

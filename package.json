@@ -1,6 +1,11 @@
 {
   "name": "skp-gallery",
   "private": true,
-  "scripts": { "css": "tailwindcss -i src/input.css -o assets/style.css --minify" },
-  "devDependencies": { "tailwindcss": "3.4.17" }
+  "scripts": {
+    "css": "tailwindcss -i src/input.css -o assets/style.css --minify"
+  },
+  "devDependencies": {
+    "jpeg-js": "^0.4.4",
+    "tailwindcss": "3.4.17"
+  }
 }

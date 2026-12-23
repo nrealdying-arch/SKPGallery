@@ -90,6 +90,7 @@ function clearCacheResponse_(token) {
 
 function doGet(e) {
   const p = (e && e.parameter) || {};
+  if (ROOT_FOLDER_ID === 'PUT_FOLDER_' + 'ID_HERE') return json_({ ok: false, error: 'ROOT_FOLDER_ID is not set' });
   try {
     switch (p.action || 'albums') {
       case 'albums': return json_(albumsResponse_());
@@ -101,7 +102,7 @@ function doGet(e) {
     }
   } catch (err) {
     console.error(err);
-    return json_({ ok: false, error: 'Server error' });
+    return json_({ ok: false, error: /not found|File not/i.test(err.message) ? 'Cannot read root folder' : 'Server error' });
   }
 }
 
@@ -117,7 +118,7 @@ function albumsResponse_() {
       const status = s ? s.status : 'pending';
       const warn = Boolean(s && (s.blocked || s.unreadable));
       if (s) blockedFolders += s.blocked;
-      if (s && s.count === 0) skipped.push(status === 'blocked' ? { id: f.key, reason: status } : { id: f.key, title: f.title, reason: status });
+      if (s && s.count === 0) skipped.push(status === 'blocked' ? { id: f.key, reason: status } : { id: f.key, title: f.title, reason: status, videoCount: s.videos });
       if (status === 'blocked') { closedAlbums++; return; }   // ยังไม่เปิดสิทธิ์ทั้งอัลบั้ม ไม่ส่งชื่อออกไป
       if (warn) partial.push(f.key);
       albums.push({
@@ -128,6 +129,7 @@ function albumsResponse_() {
         coverIds: s ? s.covers : [],            // ตัวสำรองเรียงตามคะแนน ใช้เมื่อปกแรกเปิดไม่ได้
         views: Number(props['v:' + f.key] || 0),
         likes: Number(props['l:' + f.key] || 0),
+        videoCount: s ? s.videos : 0,           // นับเฉพาะอัลบั้มที่ไม่มีรูป
         permissionWarning: warn
       });
     } catch (err) {
@@ -163,10 +165,12 @@ function albumResponse_(key) {
   if (!data) {
     const listed = listImages_(f.id);
     const found = splitByAccess_(listed.images);
+    const score = scorer_(found.open);
     const photos = found.open.map(i => {
       const m = i.imageMediaMetadata || {};
       const turned = (m.rotation || 0) % 2 === 1;
-      return { id: i.id, name: i.name, width: (turned ? m.height : m.width) || null, height: (turned ? m.width : m.height) || null };
+      const raw = imageKind_(i) === 'raw' ? { raw: true } : {};
+      return Object.assign(raw, { id: i.id, name: i.name, width: (turned ? m.height : m.width) || null, height: (turned ? m.width : m.height) || null, q: Math.round(score(i)) });
     });
     data = {
       photos: photos,
@@ -338,8 +342,8 @@ function listChildren_(ids, out) {
   return files;
 }
 
-/** ให้คะแนนจากข้อมูลไฟล์ (ไม่ได้เปิดดูภาพ) แล้วคืนรหัสรูปที่ดีที่สุด 4 รูป */
-function pickCovers_(images) {
+/** ฟังก์ชันให้คะแนนรูปจากข้อมูลไฟล์ (ไม่ได้เปิดดูภาพ) เทียบกับรูปอื่นในอัลบั้มเดียวกัน */
+function scorer_(images) {
   const size = i => {
     const m = i.imageMediaMetadata || {};
     const turned = (m.rotation || 0) % 2 === 1;
@@ -350,7 +354,7 @@ function pickCovers_(images) {
   const known = images.map(density).filter(Boolean).sort((a, b) => a - b);
   const median = known.length ? known[Math.floor(known.length / 2)] : 0;
 
-  const score = i => {
+  return i => {
     const s = size(i), m = i.imageMediaMetadata || {};
     const ratio = s.h ? s.w / s.h : 0;
     let n = !ratio ? 15 : ratio >= 1.25 && ratio <= 1.9 ? 40 : ratio > 1.9 ? 15 : ratio >= 1 ? 25 : 0;
@@ -362,17 +366,22 @@ function pickCovers_(images) {
     if (i.hasThumbnail === false) n -= 50;
     return n;
   };
+}
+
+/** รหัสรูปที่คะแนนสูงสุด 4 รูป */
+function pickCovers_(images) {
+  const score = scorer_(images);
   return images.map((i, n) => ({ id: i.id, s: score(i), n: n })).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 4).map(x => x.id);
 }
 
-/** ทำไมอัลบั้มนี้ไม่มีรูป */
+/** ทำไมอัลบั้มนี้ไม่มีรูป พร้อมจำนวนวิดีโอ */
 function emptyReason_(listed) {
-  if (listed.forbidden) return 'forbidden_only';
+  let videos = 0;
   for (let i = 0; i < listed.folderIds.length; i += 30) {
     const q = '(' + listed.folderIds.slice(i, i + 30).map(id => "'" + id + "' in parents").join(' or ') + ") and trashed = false and mimeType contains 'video/'";
-    if (driveList_(q, 'id').length) return 'video_only';
+    videos += driveList_(q, 'id,name').filter(f => !f.name.startsWith('.')).length;
   }
-  return 'empty';
+  return { status: listed.forbidden ? 'forbidden_only' : videos ? 'video_only' : 'empty', videos: videos };
 }
 
 /**
@@ -452,8 +461,8 @@ function refreshStats() {
       try {
         const listed = listImages_(f.id);
         const found = splitByAccess_(listed.images);
-        const status = found.open.length ? 'ok' : found.blockedFolders ? 'blocked' : listed.unreadable ? 'error' : emptyReason_(listed);
-        writeStat_(store, f.key, { count: found.open.length, covers: pickCovers_(found.open), blocked: found.blockedFolders, status: status, unreadable: listed.unreadable });
+        const none = found.open.length ? { status: 'ok' } : found.blockedFolders ? { status: 'blocked' } : listed.unreadable ? { status: 'error' } : emptyReason_(listed);
+        writeStat_(store, f.key, { count: found.open.length, covers: pickCovers_(found.open), blocked: found.blockedFolders, status: none.status, unreadable: listed.unreadable, videos: none.videos });
       } catch (err) {
         console.warn('อ่านอัลบั้มไม่ได้ ' + f.title + ': ' + err.message);
         const old = readStat_(props, f.key) || { count: 0, covers: [], blocked: 0 };   // คงจำนวนและปกเดิมไว้
@@ -471,14 +480,14 @@ function refreshStats() {
 function continueStats() { refreshStats(); }
 
 function writeStat_(store, key, s) {
-  store.setProperty('s2:' + key, [s.count, s.covers.join(','), Date.now(), s.blocked, s.status, s.unreadable].join('|'));
+  store.setProperty('s2:' + key, [s.count, s.covers.join(','), Date.now(), s.blocked, s.status, s.unreadable, s.videos || 0].join('|'));
 }
 
 function readStat_(props, key) {
   const raw = props['s2:' + key];
   if (!raw) return null;
   const v = raw.split('|');
-  return { count: Number(v[0]), covers: v[1] ? v[1].split(',') : [], at: Number(v[2]), blocked: Number(v[3]), status: v[4], unreadable: Number(v[5]) };
+  return { count: Number(v[0]), covers: v[1] ? v[1].split(',') : [], at: Number(v[2]), blocked: Number(v[3]), status: v[4], unreadable: Number(v[5]), videos: Number(v[6] || 0) };
 }
 
 // ───────────── แคช (บีบอัด + แบ่งชิ้น เพราะจำกัด 100KB ต่อคีย์) ─────────────

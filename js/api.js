@@ -2,7 +2,9 @@
    เรียกด้วย GET ธรรมดา ไม่ใส่ header เพิ่ม เบราว์เซอร์จึงไม่ส่ง preflight ซึ่ง Apps Script ตอบไม่ได้ */
 (function () {
   const cfg = window.SKP_CONFIG;
-  const url = (cfg.API_URL || '').trim();
+  let fallback = false;            // เชื่อมต่อไม่ได้และไม่มีแคช จึงใช้ข้อมูลตัวอย่างชั่วคราว
+  let url = '';                    // กำหนดด้วย setUrl() จาก settings.json หรือ js/config.js
+  const URL_FORMAT = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]{10,}\/exec$/;
   const TTL = (cfg.CACHE_MINUTES || 20) * 60 * 1000;
   const TIMEOUT = 45000;           // ครั้งแรกหลังแคชหมด Apps Script อาจใช้เวลาหลายวินาที
   const MAX_STORED_ALBUMS = 8;     // localStorage มีที่ราว 5 MB จึงเก็บเฉพาะอัลบั้มล่าสุด
@@ -50,13 +52,13 @@
     store.remove(PREFIX + 'albums');
   }
 
-  async function call(params, signal) {
+  async function call(params, signal, base = url) {
     const ctrl = new AbortController();
     const abort = () => ctrl.abort();
     if (signal) { if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true }); }
     const timer = setTimeout(abort, TIMEOUT);
     try {
-      const res = await fetch(url + '?' + new URLSearchParams(params), { method: 'GET', redirect: 'follow', signal: ctrl.signal });
+      const res = await fetch(base + '?' + new URLSearchParams(params), { method: 'GET', redirect: 'follow', signal: ctrl.signal });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || 'API error');
       return data;
@@ -79,7 +81,38 @@
 
   window.SkpApi = {
     store,
-    isDemo: !url,
+    get isDemo() { return !url || fallback; },
+    get connected() { return Boolean(url) && !fallback; },
+    get url() { return url; },
+    useDemo(on) { fallback = Boolean(on && url); },
+    validUrl: u => URL_FORMAT.test(u),
+    /** คืน true เมื่อเปลี่ยนแหล่งข้อมูล ผู้เรียกต้องโหลดอัลบั้มใหม่ */
+    setUrl(next) {
+      const u = (next || '').trim();
+      if (u === url) return false;
+      url = u;
+      fallback = false;
+      memory.clear();
+      return true;
+    },
+    /** ลองลิงก์โดยไม่บันทึกและไม่ใช้แคช คืนสรุป หรือ throw พร้อมข้อความที่บอกวิธีแก้ */
+    async test(u, signal) {
+      if (!URL_FORMAT.test(u)) throw new Error('ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec (ไม่ใช่ /dev หรือลิงก์หน้าแก้ไขโค้ด)');
+      const started = Date.now();
+      let d;
+      try { d = await call({ action: 'albums' }, signal, u); } catch (e) {
+        if (signal && signal.aborted) throw e;
+        if (e.name === 'AbortError') throw new Error('Apps Script ไม่ตอบภายใน 45 วินาที ให้รัน setup ใน Apps Script ก่อน แล้วลองใหม่');
+        if (e.message === 'ROOT_FOLDER_ID is not set') throw new Error('ยังไม่ได้ใส่ ROOT_FOLDER_ID ใน Code.gs');
+        if (e.message === 'Cannot read root folder') throw new Error('สคริปต์อ่านโฟลเดอร์หลักไม่ได้ ตรวจ ROOT_FOLDER_ID และบริการ Drive API v3');
+        throw new Error('เชื่อมต่อไม่ได้ ตรวจว่า Web app ตั้ง Execute as: Me และ Who has access: Anyone แล้ว Deploy เป็น New version');
+      }
+      const list = d.albums || [];
+      return {
+        albums: list.length, pending: list.filter(a => a.photoCount == null).length,
+        photos: list.reduce((n, a) => n + (a.photoCount || 0), 0), skipped: (d.skippedAlbums || []).length, ms: Date.now() - started
+      };
+    },
 
     async albums(onData, { force = false } = {}) {
       if (!url) return onData({ albums: window.SKP_DEMO, permissionWarning: null, skippedAlbums: [] }, { cached: false });
@@ -89,7 +122,7 @@
       }, onData, force);
     },
     async photos(id, onData, signal) {
-      if (!url) {
+      if (!url || fallback) {
         const a = window.SKP_DEMO.find(x => x.id === id);
         return onData({ photos: a ? a.photos : [], permissionWarning: null }, { cached: false });
       }
@@ -110,8 +143,8 @@
       const token = store.get('skp:token', '');
       return call(token ? { action: 'clearCache', token } : { action: 'clearCache' }).then(() => true, () => false);
     },
-    view: id => (url ? call({ action: 'view', id }).then(r => r.value) : Promise.resolve(null)),
-    like: (id, on) => (url ? call({ action: 'like', id, on: on ? 1 : 0 }).then(r => r.value) : Promise.resolve(null)),
+    view: id => (url && !fallback ? call({ action: 'view', id }).then(r => r.value) : Promise.resolve(null)),
+    like: (id, on) => (url && !fallback ? call({ action: 'like', id, on: on ? 1 : 0 }).then(r => r.value) : Promise.resolve(null)),
     image: (id, w) => `https://lh3.googleusercontent.com/d/${encodeURIComponent(id)}=w${w}`,
     imageBackup: (id, w) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`,
     download: id => `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`

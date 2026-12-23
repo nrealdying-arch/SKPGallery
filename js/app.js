@@ -49,7 +49,8 @@
   const countText = a => {
     if (a.status === 'error' && a.photoCount == null) return 'อ่านอัลบั้มไม่ได้';
     if (a.photoCount == null) return api.isDemo ? 'ตัวอย่าง' : 'กำลังนับรูป';
-    return num(shownCount(a)) + ' รูป';
+    const shown = shownCount(a);
+    return shown < a.photoCount ? `คัด ${num(shown)} จาก ${num(a.photoCount)} รูป` : num(a.photoCount) + ' รูป';
   };
 
   /** หมวดที่ไม่รู้จักให้เป็น "ทั่วไป" เพื่อไม่ให้อัลบั้มหายจากทุกปุ่มกรอง */
@@ -62,17 +63,58 @@
 
   // ───── คัดรูปในอัลบั้ม: ผลของแอดมินมาก่อนผลของ AI ─────
   const overrides = id => ui.photos[id] || { cover: null, hidden: [], shown: [] };
+  const autoHidden = new Map();     // รหัสอัลบั้ม -> รูปที่ระบบคัดออก รู้เมื่อเปิดอัลบั้มแล้ว
   function hiddenPhotos(id) {
     const o = overrides(id);
-    const set = new Set([...curation.of(id).hiddenPhotoIds, ...o.hidden]);
+    const set = new Set([...(autoHidden.get(id) || []), ...o.hidden]);
     o.shown.forEach(x => set.delete(x));
     return set;
   }
-  const shownCount = a => (admin ? a.photoCount : Math.max(0, a.photoCount - hiddenPhotos(a.id).size));
+  /** คัดให้เหลือ 20 ถึง 50 รูป ใช้ผลจากสคริปต์ถ้ามีและยังตรงกับจำนวนรูปปัจจุบัน ไม่อย่างนั้นคัดจากคะแนนไฟล์ */
+  function selectPhotos(a, list) {
+    const d = curation.detail(a.id), entry = curation.of(a.id);
+    const ids = list.map(p => p.id);
+    let keep;
+    if (d && entry && entry.total === ids.length) keep = d.selectedPhotoIds;
+    else {
+      const score = new Map(list.map(p => [p.id, p.q != null ? p.q : p.width > p.height ? 1 : 0]));
+      const cover = coverChain(a)[0];
+      if (cover) score.set(cover, 1000);           // ปกต้องอยู่ในชุดที่แสดง
+      const review = d ? d.hiddenPhotoIds.filter(id => ((d.reasons || {})[id] || []).includes('review')) : [];
+      keep = window.SkpSelect.pick(ids, new Set(d ? d.hiddenPhotoIds : []), id => score.get(id), new Set(review));
+    }
+    const set = new Set(keep);
+    autoHidden.set(a.id, new Set(ids.filter(id => !set.has(id))));
+  }
+  /** จำนวนที่คนทั่วไปเห็น คำนวณได้โดยไม่ต้องโหลดรายการรูป */
+  function shownCount(a) {
+    if (api.isDemo) return a.photos.length;
+    const entry = curation.of(a.id), o = overrides(a.id);
+    const auto = autoHidden.has(a.id) ? a.photoCount - autoHidden.get(a.id).size
+      : entry && entry.total === a.photoCount ? entry.selected : window.SkpSelect.target(a.photoCount);
+    return Math.max(0, Math.min(a.photoCount, auto + o.shown.length - o.hidden.length));
+  }
+  /** มีรูปแต่ไม่มีปกที่เปิดได้: อ่านรายการรูปในอัลบั้มแล้วใช้รูปแรกที่เหลือ ทำทีละอัลบั้มเพื่อไม่ยิงคำขอพร้อมกัน */
+  let recovery = Promise.resolve();
+  function recoverCover(a) {
+    if (a.recovered || api.isDemo || !a.photoCount) return;
+    a.recovered = true;
+    const failed = new Set(a.coverIds);
+    recovery = recovery.then(() => api.photos(a.id, data => {
+      const hidden = hiddenPhotos(a.id);
+      const next = data.photos.map(p => p.id).filter(id => !hidden.has(id) && !failed.has(id)).slice(0, 3);
+      if (!next.length || !albums.includes(a)) return;
+      a.coverIds = next;
+      a.brokenCover = false;
+      const el = document.querySelector(`[data-card="${CSS.escape(a.id)}"]`);
+      if (el) el.outerHTML = card(a);
+      renderAdminBar();
+    })).catch(() => {});
+  }
   /** ลำดับปก: แอดมินเลือก → AI เลือก → คะแนนจากข้อมูลไฟล์ */
   function coverChain(a) {
     const hidden = hiddenPhotos(a.id);
-    return [...new Set([overrides(a.id).cover, curation.of(a.id).coverPhotoId, ...a.coverIds])].filter(id => id && !hidden.has(id));
+    return [...new Set([overrides(a.id).cover, (curation.of(a.id) || {}).coverPhotoId, ...a.coverIds])].filter(id => id && !hidden.has(id));
   }
 
   const imgTag = (id, w, cls, alt, next = []) =>
@@ -98,8 +140,19 @@
 
   const BROKEN_TEXT = 'เปิดรูปไม่ได้ ตรวจสิทธิ์โฟลเดอร์';
   function onBroken(img) {
+    if (img === lbImg) {
+      delete img.dataset.id;
+      img.src = './assets/skp-emblem.png';          // ภาพสำรอง ไม่ปล่อยให้เป็นรูปเสีย
+      $('#lbCount').textContent += '   (เปิดรูปนี้ไม่ได้)';
+      return;
+    }
     img.style.visibility = 'hidden';
-    if (img === lbImg) { $('#lbCount').textContent += '   (เปิดรูปนี้ไม่ได้)'; return; }
+    const cardEl = img.closest('[data-card]');
+    if (cardEl) {
+      const a = albums.find(x => x.id === cardEl.dataset.card);
+      if (a) { a.brokenCover = true; recoverCover(a); renderAdminBar(); }
+      return;
+    }
     const tile = img.closest('[data-photo]');
     if (tile) {
       photos[Number(tile.dataset.photo)].broken = true;
@@ -127,7 +180,7 @@
     hidden: ['ที่ซ่อน', isHidden],
     empty: ['ไม่มีรูป', isEmpty],
     pinned: ['ปักหมุด', isPinned],
-    warn: ['เตือนสิทธิ์', a => a.permissionWarning],
+    warn: ['เตือนสิทธิ์', a => a.permissionWarning || a.brokenCover],
     error: ['อ่านไม่ได้', a => a.status === 'error']
   };
   const pinnedFirst = list => {
@@ -165,29 +218,29 @@
       <button type="button" class="btn-line flex-1 !px-2" data-pin="${esc(a.id)}" aria-pressed="${isPinned(a)}">${isPinned(a) ? 'เลิกปักหมุด' : 'ปักหมุด'}</button>
     </div>` : '');
   const ADMIN_STATUS = {
-    error: 'สคริปต์อ่านโฟลเดอร์นี้ไม่ได้ในรอบล่าสุด', empty: 'ไม่มีไฟล์รูปในโฟลเดอร์', video_only: 'มีแต่วิดีโอ', forbidden_only: 'มีแต่โฟลเดอร์ห้ามเผยแพร่'
+    error: 'สคริปต์อ่านโฟลเดอร์นี้ไม่ได้ในรอบล่าสุด', empty: 'โฟลเดอร์ว่าง ไม่มีไฟล์รูปหรือวิดีโอ', video_only: 'มีแต่วิดีโอ ยังไม่มีรูป', forbidden_only: 'มีแต่โฟลเดอร์ห้ามเผยแพร่'
   };
   const ratioClass = () => (ui.cardRatio === '16/9' ? 'aspect-video' : 'aspect-[4/3]');
 
   function card(a) {
     const c = catOf(a);
     const covers = coverChain(a);
-    return `<article class="group relative overflow-hidden rounded-xl bg-white shadow-soft transition duration-200 focus-within:ring-2 focus-within:ring-brand hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-lg">
+    return `<article data-card="${esc(a.id)}" class="group relative overflow-hidden rounded-xl bg-white shadow-soft transition duration-200 focus-within:ring-2 focus-within:ring-brand hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-lg">
       <div class="relative ${ratioClass()} ${admin && isHidden(a) ? 'opacity-40' : ''} bg-gradient-to-br from-[#FCE7F3] to-[#E0F2FE]">
-        <span class="absolute inset-0 grid place-items-center text-brand/40">${icon('image', 'h-10 w-10')}</span>
+        <span class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-slate-600"><img src="./assets/skp-emblem.png" alt="" width="80" height="80" loading="lazy" decoding="async" class="h-20 w-20 opacity-50">${isEmpty(a) ? 'ไม่มีรูป' : ''}</span>
         ${covers.length ? imgTag(covers[0], 640, 'relative h-full w-full object-cover', '', covers.slice(1)) : ''}
         ${ui.showStats ? `<div class="absolute left-2 top-2 z-10 flex items-center rounded-full bg-black/60 text-xs text-white">
           <span class="flex items-center gap-1 py-1.5 pl-2.5 pr-1.5" title="ยอดเข้าชม">${icon('eye')}<span class="sr-only">เข้าชม</span>${num(a.views)}</span>
           ${likeButton(a, 'flex items-center gap-1 rounded-full py-1.5 pl-1.5 pr-2.5 hover:bg-white/20')}
         </div>` : ''}
-        <span class="absolute right-2 top-2 max-w-[56%] truncate rounded-full ${c.color} px-2.5 py-1.5 text-xs font-medium text-white">${esc(c.name)}</span>
+        <span class="absolute right-2 top-2 max-w-[60%] rounded-full text-right ${c.color} px-2.5 py-1.5 text-xs font-medium text-white">${esc(c.name)}</span>
         ${isPinned(a) ? `<span class="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-brand shadow">${icon('pin', 'h-3.5 w-3.5')}อัลบั้มเด่น</span>` : ''}
         ${admin && a.permissionWarning ? '<span class="absolute inset-x-0 bottom-0 bg-amber-100 px-3 py-1.5 text-xs font-medium text-amber-950">บางโฟลเดอร์ยังไม่เปิดสิทธิ์</span>' : ''}
       </div>
       <div class="p-4">
-        <h3 class="line-clamp-2 min-h-[3rem] font-semibold leading-6"><a href="#/album/${encodeURIComponent(a.id)}" class="outline-none after:absolute after:inset-0">${esc(a.title)}</a></h3>
+        <h3 class="min-h-[3rem] break-words font-semibold leading-6"><a href="#/album/${encodeURIComponent(a.id)}" class="outline-none after:absolute after:inset-0">${esc(a.title)}</a></h3>
         <p class="mt-1.5 text-sm text-stone-600">${dateText(a)} • ${countText(a)}</p>
-        ${admin && ADMIN_STATUS[a.status] ? `<p class="mt-1 text-sm font-medium text-red-700">${ADMIN_STATUS[a.status]}</p>` : ''}
+        ${admin && ADMIN_STATUS[a.status] ? `<p class="mt-1 text-sm font-medium text-red-700">${ADMIN_STATUS[a.status]}${a.videoCount ? ` (${num(a.videoCount)} วิดีโอ)` : ''}</p>` : ''}
         ${admin && isHidden(a) ? '<p class="mt-1 text-sm font-medium text-red-700">ซ่อนจากผู้ใช้ทั่วไป</p>' : ''}
       </div>
       ${adminControls(a)}
@@ -205,14 +258,17 @@
         .map(([k, c]) => pill('#/category/' + k, c.name, r.name === 'category' && r.arg === k)).join('');
   }
 
+  function renderAdminBar() {
+    $('#adminBar').hidden = !admin || !albums;
+    if (!admin || !albums) return;
+    $('#adminBar').innerHTML = '<span class="font-medium">โหมดแอดมิน แสดง:</span>' + Object.entries(ADMIN_FILTERS).map(([k, [name, test]]) =>
+      `<button type="button" class="pill !px-3 !py-1.5" data-admin-filter="${k}" aria-current="${k === adminFilter}">${name} ${num(albums.filter(test).length)}</button>`).join('');
+  }
+
   function renderList() {
     const r = route();
     renderPills(r);
-    $('#adminBar').hidden = !admin || !albums;
-    if (admin && albums) {
-      $('#adminBar').innerHTML = '<span class="font-medium">โหมดแอดมิน แสดง:</span>' + Object.entries(ADMIN_FILTERS).map(([k, [name, test]]) =>
-        `<button type="button" class="pill !px-3 !py-1.5" data-admin-filter="${k}" aria-current="${k === adminFilter}">${name} ${num(albums.filter(test).length)}</button>`).join('');
-    }
+    renderAdminBar();
     if (failed && !albums) {
       $('#stats').textContent = '';
       $('#grid').innerHTML = `<div class="col-span-full py-12 text-center"><p class="mb-5">โหลดอัลบั้มไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง</p><button type="button" class="btn" data-reload>ลองใหม่</button></div>`;
@@ -231,7 +287,7 @@
     page = Math.min(page, pages);
     const last = Math.min(page + extraPages, pages);
 
-    const total = list.reduce((n, a) => n + (a.photoCount ? shownCount(a) : 0), 0);
+    const total = list.reduce((n, a) => n + (a.photoCount || 0), 0);
     const cats = new Set(list.map(a => a.category)).size;
     $('#stats').innerHTML = [[list.length, 'อัลบั้ม'], [total, 'รูปภาพ'], [cats, 'หมวดหมู่']]
       .map(([n, t]) => `<strong class="font-semibold text-brand">${num(n)}</strong> ${t}`).join('<span class="mx-3 text-stone-300">|</span>');
@@ -240,6 +296,7 @@
     $('#grid').innerHTML = list.slice((page - 1) * size, last * size).map(card).join('') ||
       `<p class="col-span-full py-12 text-center text-stone-600">${empty}</p>`;
     renderPager(last, pages);
+    list.slice((page - 1) * size, last * size).filter(a => !coverChain(a).length).forEach(recoverCover);
   }
 
   function renderPager(now, pages) {
@@ -287,7 +344,7 @@
         <div class="max-w-3xl">
           <span class="inline-block rounded-full ${c.color} px-3 py-1 text-xs font-medium text-white">${esc(c.name)}</span>
           <h1 class="mt-3 text-2xl font-bold leading-snug text-brand sm:text-3xl">${esc(a.title)}</h1>
-          <p class="mt-1 text-stone-600">${dateText(a)} • ${countText(a)}</p>
+          <p id="albumMeta" class="mt-1 text-stone-600">${dateText(a)} • ${countText(a)}</p>
         </div>
         ${likeButton(a, 'flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-white hover:bg-brand-dark')}
       </div>
@@ -298,7 +355,7 @@
     let shown = false;
     photoFilter = 'all';
     try {
-      await curation.ready;                      // ต้องรู้ว่ารูปไหนถูกซ่อนก่อนแสดง
+      await curation.load(id, request.signal);   // ต้องรู้ผลคัดรูปก่อนแสดง
       if (request.signal.aborted) return;
       await api.photos(id, data => {
         if (request.signal.aborted || (shown && box.open)) return;   // ไม่สลับรูปขณะดูเต็มจอ
@@ -313,6 +370,11 @@
 
   function showPhotos(a, data) {
     allPhotos = data.photos.map(p => ({ ...p }));
+    if (!data.keepSelection) {
+      if (!api.isDemo) a.photoCount = allPhotos.length;      // จำนวนจริงล่าสุด
+      selectPhotos(a, allPhotos);
+      $('#albumMeta').textContent = `${dateText(a)} • ${countText(a)}`;
+    }
     const hidden = hiddenPhotos(a.id);
     const keep = { all: () => true, shown: p => !hidden.has(p.id), hidden: p => hidden.has(p.id) }[admin ? photoFilter : 'shown'];
     photos = allPhotos.filter(keep);
@@ -325,7 +387,6 @@
     holder.innerHTML = (admin && pw ? warnBox(`ซ่อน ${num(pw.hiddenPhotos)} รูปใน ${num(pw.blockedFolders)} โฟลเดอร์ย่อย เพราะยังไม่ได้เปิดสิทธิ์`) : '') +
       (admin ? photoBar(hidden) : '') +
       '<p id="albumNote" class="text-stone-600"></p>' +
-      (api.isDemo ? `<p class="mb-4 text-sm text-stone-600">โหมดตัวอย่างแสดง ${photos.length} รูปจากทั้งหมด</p>` : '') +
       '<div class="photo-row"></div><div id="sentinel" class="h-px"></div>';
     if (observer) observer.disconnect();
     observer = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) appendPhotos(a); }, { rootMargin: '900px' });
@@ -336,7 +397,7 @@
 
   const photoBar = hidden => {
     const n = allPhotos.filter(p => hidden.has(p.id)).length;
-    const pills = [['all', 'ทั้งหมด', allPhotos.length], ['shown', 'ที่แสดง', allPhotos.length - n], ['hidden', 'ที่ซ่อน', n]];
+    const pills = [['all', 'ทั้งหมด', allPhotos.length], ['shown', 'ที่แสดง', allPhotos.length - n], ['hidden', 'ที่คัดออก', n]];
     return `<div class="mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-amber-100 px-4 py-2 text-sm text-amber-950"><span class="font-medium">คัดรูป:</span>${
       pills.map(([k, t, c]) => `<button type="button" class="pill !px-3 !py-1.5" data-photo-filter="${k}" aria-current="${k === photoFilter}">${t} ${num(c)}</button>`).join('')}</div>`;
   };
@@ -346,13 +407,12 @@
     const ratio = p.width && p.height ? Math.min(3, Math.max(0.5, p.width / p.height)) : 1.5;
     let tools = '', off = false;
     if (admin) {
-      const entry = curation.of(a.id);
       off = hiddenPhotos(a.id).has(p.id);
       const isCover = coverChain(a)[0] === p.id;
       const pinned = overrides(a.id).cover === p.id;
-      const why = off && !overrides(a.id).hidden.includes(p.id) ? 'AI: ' + (curation.reasonText(entry, p.id) || 'ตกเกณฑ์') : '';
+      const label = !off ? '' : overrides(a.id).hidden.includes(p.id) ? 'ซ่อนเอง' : `คัดออก: ${curation.reasonText(a.id, p.id) || 'เกินจำนวน'}`;
       const chip = 'rounded-full bg-white/95 px-2.5 py-1 text-xs font-medium text-brand shadow hover:bg-brand hover:text-white';
-      tools = `<span class="pointer-events-none absolute inset-x-1.5 top-1.5 flex flex-wrap gap-1 text-xs font-medium">${isCover ? '<span class="rounded-full bg-brand px-2 py-1 text-white">ปก</span>' : ''}${off ? `<span class="rounded-full bg-red-700 px-2 py-1 text-white">ซ่อน${why ? ' ' + esc(why) : ''}</span>` : ''}</span>
+      tools = `<span class="pointer-events-none absolute inset-x-1.5 top-1.5 flex flex-wrap gap-1 text-xs font-medium">${p.raw ? '<span class="rounded-full bg-slate-700 px-2 py-1 text-white">RAW</span>' : ''}${isCover ? '<span class="rounded-full bg-brand px-2 py-1 text-white">ปก</span>' : ''}${off ? `<span class="rounded-full bg-red-700 px-2 py-1 text-white">${esc(label)}</span>` : ''}</span>
         <span class="absolute inset-x-1.5 bottom-1.5 flex flex-wrap gap-1">
           <button type="button" class="${chip}" data-photo-act="${off ? 'show' : 'hide'}" data-index="${i}">${off ? 'กู้คืน' : 'ซ่อน'}</button>
           ${off ? '' : `<button type="button" class="${chip}" data-photo-act="cover" data-index="${i}">${pinned ? 'เลิกตั้งเป็นปก' : 'ตั้งเป็นปก'}</button>`}
@@ -372,6 +432,7 @@
     redraw.forEach(n => { if (n === i || row.children[n].querySelector('.bg-brand,[data-photo-act="cover"]')) row.children[n].outerHTML = photoTile(a, n); });
     const bar = $('[data-photo-filter]').parentElement;
     bar.outerHTML = photoBar(hiddenPhotos(a.id));
+    $('#albumMeta').textContent = `${dateText(a)} • ${countText(a)}`;
     const again = document.querySelector(`[data-photo-act][data-index="${i}"]`);
     if (again) again.focus({ preventScroll: true });
   }
@@ -429,7 +490,7 @@
     lbImg.dataset.w = 2000;
     lbImg.alt = 'รูปที่ ' + (i + 1);
     lbImg.src = api.image(p.id, 2000);
-    $('#lbCount').textContent = `${i + 1} / ${photos.length}   ${p.name}`;
+    $('#lbCount').textContent = `${i + 1} / ${photos.length}   ${p.name}${p.raw ? '   (ภาพพรีวิวจากไฟล์ RAW)' : ''}`;
     $('#lbSave').href = api.download(p.id);
     $('#lbPrev').disabled = nextOk(i, -1) < 0;
     $('#lbNext').disabled = nextOk(i, 1) < 0;
@@ -519,8 +580,44 @@
     youtube: ['YouTube', '<rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path d="m10 9 5 3-5 3z"/>'],
     instagram: ['Instagram', '<rect x="4" y="4" width="16" height="16" rx="5"/><circle cx="12" cy="12" r="3.5"/><path d="M16.5 7.5h.01"/>']
   };
+  /** ป้ายสถานะการเชื่อมต่อ คนทั่วไปเห็นเฉพาะตอนเป็นข้อมูลตัวอย่างหรือเชื่อมต่อไม่ได้ */
+  function renderNote() {
+    let closed = false;
+    try { closed = sessionStorage.getItem('skp:note-closed') === '1'; } catch (e) { /* แสดงตามปกติ */ }
+    const broken = Boolean(api.url) && api.isDemo;
+    const [text, dot, action] = broken ? ['เชื่อมต่อคลังภาพไม่ได้ กำลังแสดงข้อมูลตัวอย่าง', 'bg-red-600', 'ลองใหม่']
+      : !api.url ? [admin ? 'กำลังแสดงข้อมูลตัวอย่าง ใส่ลิงก์ Apps Script ในแผงแอดมินเพื่อดึงอัลบั้มจริงทั้งหมด' : 'กำลังแสดงตัวอย่างบางส่วนของคลังภาพ', 'bg-amber-500', '']
+      : !albums ? ['กำลังเชื่อมต่อ Google Drive', 'bg-sky-500', '']
+      : failed ? ['เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลที่บันทึกไว้', 'bg-red-600', 'ลองใหม่']
+      : ['เชื่อมต่อ Google Drive แล้ว', 'bg-green-600', 'ทดสอบ'];
+    $('#demoNote').hidden = !admin && (broken ? false : api.isDemo ? closed : true);
+    $('#demoText').textContent = text;
+    $('#noteDot').className = 'h-2.5 w-2.5 shrink-0 rounded-full ' + dot;
+    $('#noteAction').hidden = !action;
+    $('#noteAction').textContent = action;
+    $('#demoClose').hidden = admin || broken;
+  }
+  $('#noteAction').addEventListener('click', async e => {
+    const b = e.currentTarget;
+    if (b.textContent === 'ลองใหม่') { b.disabled = true; await load(true); b.disabled = false; return; }
+    b.disabled = true;
+    b.textContent = 'กำลังทดสอบ';
+    let text;
+    try {
+      const r = await api.test(api.url);
+      text = `เชื่อมต่อได้ใน ${(r.ms / 1000).toFixed(1)} วินาที พบ ${num(r.albums)} อัลบั้ม ${num(r.photos)} รูป`;
+    } catch (err) { text = err.message; }
+    b.disabled = false;
+    renderNote();
+    $('#demoText').textContent = text;
+  });
+  $('#demoClose').addEventListener('click', () => {
+    try { sessionStorage.setItem('skp:note-closed', '1'); } catch (e) { /* ปิดเฉพาะครั้งนี้ */ }
+    $('#demoNote').hidden = true;
+  });
+
   function renderFrame() {
-    $('#demoNote').hidden = !api.isDemo;
+    renderNote();
     $('#footLinks').innerHTML = Object.entries(CATEGORIES).filter(([k]) => k !== 'gen').map(([k, c]) => `<a class="py-1 hover:text-brand hover:underline" href="#/category/${k}">${esc(c.name)}</a>`).join('');
     // ช่องทางที่ยังไม่ใส่ลิงก์จะเห็นเฉพาะในโหมดตัวอย่าง
     $('#social').innerHTML = Object.entries(SOCIAL_ICONS).map(([k, [name, path]]) => {
@@ -590,7 +687,7 @@
     }
     else if (d.adminFilter) setAdminFilter(d.adminFilter);
     else if (d.photoAct) photoAction(t);
-    else if (d.photoFilter) { photoFilter = d.photoFilter; showPhotos(albums.find(x => x.id === route().arg), { photos: allPhotos, permissionWarning: null }); }
+    else if (d.photoFilter) { photoFilter = d.photoFilter; showPhotos(albums.find(x => x.id === route().arg), { photos: allPhotos, permissionWarning: null, keepSelection: true }); }
     else if (d.page) { page = Number(d.page); extraPages = 0; renderList(); $('#pills').scrollIntoView({ block: 'center' }); }
     else if ('more' in d) { extraPages++; renderList(); }
     else if (d.photo) showPhoto(Number(d.photo));
@@ -621,38 +718,63 @@
     $('#notice').hidden = !text;
   }
 
+  let loadSeq = 0;
   async function load(force) {
+    const wasFallback = Boolean(api.url) && api.isDemo;
+    api.useDemo(false);
+    const mine = ++loadSeq;                      // ผลจากลิงก์เก่าที่มาช้าต้องไม่ทับของใหม่
     failed = false;
     if (!albums) render();
     try {
       await api.albums((data, info) => {
-        const first = !albums;
+        if (mine !== loadSeq) return;
+        const first = !albums || wasFallback;
         const old = JSON.stringify(warning);
         albums = data.albums.map(normalize);
         skipped = data.skippedAlbums || [];
         warning = data.permissionWarning;
         cachedAt = info.cached ? info.fetchedAt : null;
+        window.SkpAdmin.sync();
         // กำลังดูอัลบั้มอยู่ไม่ต้องวาดทับ
         if (first || isList(route()) || route().name === 'categories' || (route().name === 'admin' && old !== JSON.stringify(warning))) render();
       }, { force });
-      notice('');
+      if (mine === loadSeq) { notice(''); renderNote(); }
     } catch (e) {
+      if (mine !== loadSeq) return;
       console.error(e);
       failed = true;
-      if (albums) notice(`เชื่อมต่อ Google Drive ไม่ได้ กำลังแสดงข้อมูลที่บันทึกไว้${cachedAt ? 'เมื่อ ' + new Date(cachedAt).toLocaleString(cfg.BUDDHIST_YEAR ? 'th-TH' : 'th-TH-u-ca-gregory', { dateStyle: 'medium', timeStyle: 'short' }) : ''}`);
-      else render();
+      if (albums && !wasFallback) {
+        notice(`เชื่อมต่อ Google Drive ไม่ได้ กำลังแสดงข้อมูลที่บันทึกไว้${cachedAt ? 'เมื่อ ' + new Date(cachedAt).toLocaleString(cfg.BUDDHIST_YEAR ? 'th-TH' : 'th-TH-u-ca-gregory', { dateStyle: 'medium', timeStyle: 'short' }) : ''}`);
+      } else {                                    // ไม่มีแคชเลย ใช้ข้อมูลตัวอย่างแทนหน้าว่าง
+        api.useDemo(true);
+        albums = window.SKP_DEMO.map(normalize);
+        skipped = [];
+        render();
+      }
+      renderNote();
     }
   }
   let cachedAt = null;
 
+  function useApi() {
+    const u = ui.apiUrl || (cfg.API_URL || '').trim();
+    if (u && !api.validUrl(u)) console.warn('API_URL ต้องเป็นลิงก์ Web App ที่ลงท้ายด้วย /exec จึงใช้ข้อมูลตัวอย่างแทน');
+    if (!api.setUrl(api.validUrl(u) ? u : '')) return false;
+    albums = null; warning = null; skipped = [];
+    autoHidden.clear();
+    return true;
+  }
   /** ใช้ค่าตั้งค่าล่าสุดกับหน้าเว็บ (keep = อยู่หน้าเดิม ไม่ย้อนไปหน้า 1) */
   function refreshUi(keep) {
     admin = window.SkpAdmin.isIn();
     ui = settings.current(admin);
     settings.applyTheme(ui);
+    const switched = useApi();
+    renderFrame();
     if (!admin) adminFilter = 'all';
     if (!keep) { page = 1; extraPages = 0; }
     const r = route();
+    if (switched) { notice(''); render(); load(); return; }
     if (r.name === 'album' && keep) {            // ไม่โหลดรูปใหม่ แค่เปลี่ยนปุ่ม
       document.querySelectorAll('[data-hide]').forEach(b => { b.textContent = ui.hidden.includes(b.dataset.hide) ? 'แสดง' : 'ซ่อน'; });
       document.querySelectorAll('[data-pin]').forEach(b => { b.textContent = ui.pinned.includes(b.dataset.pin) ? 'เลิกปักหมุด' : 'ปักหมุด'; });
@@ -672,7 +794,7 @@
     async reload() {
       const cleared = await api.clearCache();
       await load(true);
-      if (api.isDemo) return 'ล้างแคชในเบราว์เซอร์แล้ว ยังไม่ได้เชื่อม Apps Script';
+      if (!api.url) return 'ล้างแคชในเบราว์เซอร์แล้ว ยังไม่ได้เชื่อม Apps Script';
       if (failed) return 'ล้างแคชในเบราว์เซอร์แล้ว แต่เชื่อมต่อ Apps Script ไม่ได้';
       return cleared ? 'ล้างแคชทุกชั้นและโหลดข้อมูลใหม่แล้ว' : 'โหลดข้อมูลใหม่แล้ว แต่ Apps Script ไม่ได้ล้างแคช ตรวจรหัสล้างแคช หรือรอ 1 นาทีแล้วลองใหม่';
     }
@@ -680,9 +802,10 @@
   $('#profileBtn').addEventListener('click', () => window.SkpAdmin.open());
 
   settings.applyTheme(ui);
+  useApi();
   renderFrame();
   render();
   // ต้องรู้รายการซ่อนก่อนแสดงอัลบั้ม
-  settings.load().then(() => { ui = settings.current(admin); settings.applyTheme(ui); load(); });
+  settings.load().then(() => { ui = settings.current(admin); settings.applyTheme(ui); useApi(); renderFrame(); load(); });
   curation.ready.then(() => { if (albums && isList(route())) renderList(); });
 })();

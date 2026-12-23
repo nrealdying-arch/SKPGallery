@@ -65,12 +65,16 @@
   }
 
   // ───── ล็อกอินแล้ว ─────
-  const SKIPPED = { empty: 'ไม่มีไฟล์', video_only: 'มีแต่วิดีโอ', forbidden_only: 'ห้ามเผยแพร่', blocked: 'ยังไม่เปิดสิทธิ์', error: 'อ่านไม่ได้' };
+  const SKIPPED = { empty: 'โฟลเดอร์ว่าง', video_only: 'มีแต่วิดีโอ', forbidden_only: 'ห้ามเผยแพร่', blocked: 'ยังไม่เปิดสิทธิ์', error: 'อ่านไม่ได้' };
+  const DRIVE_KEY = 'skp_drive_link';
+  const text = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   function skippedText() {
     const count = {};
     app.skipped().forEach(x => { count[x.reason] = (count[x.reason] || 0) + 1; });
     const parts = Object.entries(count).map(([k, n]) => `${SKIPPED[k] || 'อื่นๆ'} ${n}`);
-    return parts.length ? `<p class="mt-3 text-sm text-stone-600">อัลบั้มที่ผู้ใช้ทั่วไปไม่เห็น: ${parts.join(', ')}</p>` : '';
+    if (!parts.length) return '';
+    const rows = app.skipped().map(x => `<li><span class="font-medium">${text(x.title || 'ไม่แสดงชื่อ (ดูจาก auditPermissions)')}</span><br>${SKIPPED[x.reason] || 'อื่นๆ'}${x.videoCount ? ` ${x.videoCount} ไฟล์` : ''}</li>`).join('');
+    return `<details class="mt-3 text-sm text-stone-700"><summary class="cursor-pointer">อัลบั้มที่ผู้ใช้ทั่วไปไม่เห็น: ${parts.join(', ')}</summary><ul class="mt-2 list-disc space-y-2 pl-5">${rows}</ul></details>`;
   }
 
   function adminView() {
@@ -91,6 +95,16 @@
           ${dirty ? '<button type="button" class="btn-line" data-do="discard">ทิ้งฉบับร่าง</button>' : ''}
         </div>
         <p id="fileMsg" role="status" class="mt-2 text-sm"></p>
+      </section>
+
+      <section class="mb-7">
+        <h3 class="mb-1 font-semibold">เชื่อมต่อ Google Drive</h3>
+        <p class="mb-3 text-sm text-stone-600">${api.connected ? 'เชื่อมต่อ Apps Script แล้ว' : api.url ? 'เชื่อมต่อไม่ได้ กำลังแสดงข้อมูลตัวอย่าง' : 'ยังไม่ได้เชื่อมต่อ กำลังแสดงข้อมูลตัวอย่าง'}</p>
+        <label class="block"><span class="field-label">ลิงก์ Web App ของ Code.gs (/exec)</span><input id="apiUrl" type="url" class="field" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false"></label>
+        <div class="mt-2 flex flex-wrap gap-2"><button type="button" class="btn-line" data-do="test">ทดสอบการเชื่อมต่อ</button><button type="button" class="btn-line" data-do="useApi">ใช้ลิงก์นี้</button></div>
+        <p id="apiMsg" role="status" class="mt-2 text-sm"></p>
+        <label class="mt-4 block"><span class="field-label">ลิงก์โฟลเดอร์ Drive (เก็บในเบราว์เซอร์นี้ ไม่ถูก Export)</span><input id="driveLink" type="url" class="field" placeholder="https://drive.google.com/drive/folders/..." autocomplete="off"></label>
+        <a id="driveOpen" hidden class="btn-line mt-2" target="_blank" rel="noopener noreferrer">เปิดโฟลเดอร์ Drive</a>
       </section>
 
       <section class="mb-7">
@@ -121,6 +135,17 @@
 
       <a href="#/admin" class="font-medium text-brand underline">คู่มือตรวจสิทธิ์ Google Drive</a>`;
 
+    $('#apiUrl').value = s.apiUrl || window.SKP_CONFIG.API_URL || '';
+    $('#driveLink').value = api.store.get(DRIVE_KEY, '');
+    const showDrive = () => {
+      const u = $('#driveLink').value.trim();
+      const ok = /^https:\/\/drive\.google\.com\/drive\/[\w/?=&.-]+$/.test(u);
+      if (ok || !u) api.store.set(DRIVE_KEY, u);
+      $('#driveOpen').hidden = !ok;
+      if (ok) $('#driveOpen').href = u;
+    };
+    showDrive();
+    $('#driveLink').addEventListener('input', showDrive);
     $('#cardRatio').value = s.cardRatio;
     $('#pageSize').value = String(s.pageSize);
     $('#token').value = api.store.get('skp:token', '');
@@ -173,7 +198,34 @@
     $('#fileMsg').textContent = 'บันทึก settings.json แล้ว นำไปอัปโหลดทับไฟล์เดิมใน repo';
   }
 
+  let testing = null;
+  async function testApi() {
+    if (testing) testing.abort();                // กดซ้ำ = ยกเลิกคำขอเดิม
+    const ctrl = testing = new AbortController();
+    const msg = $('#apiMsg');
+    msg.className = 'mt-2 text-sm';
+    msg.textContent = 'กำลังทดสอบ...';
+    try {
+      const r = await api.test($('#apiUrl').value.trim(), ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      msg.classList.add('text-green-800');
+      msg.textContent = `เชื่อมต่อได้ใน ${(r.ms / 1000).toFixed(1)} วินาที พบ ${r.albums} อัลบั้ม ${r.photos.toLocaleString('th-TH')} รูป` +
+        (r.pending ? ` ยังนับไม่เสร็จ ${r.pending} อัลบั้ม` : '') + (r.skipped ? ` ไม่มีรูป ${r.skipped} อัลบั้ม` : '');
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      msg.classList.add('text-red-700');
+      msg.textContent = e.message;
+    }
+  }
+
   const ACTIONS = {
+    test: testApi,
+    useApi() {
+      const u = $('#apiUrl').value.trim();
+      if (u && !api.validUrl(u)) return testApi();
+      change({ apiUrl: u });
+      $('#apiMsg').textContent = u ? 'ใช้ลิงก์นี้ในเบราว์เซอร์นี้แล้ว กด Export แล้วอัปโหลด settings.json เพื่อให้ทุกคนเห็นอัลบั้มจริง' : 'กลับไปใช้ค่าใน js/config.js';
+    },
     logout() { setIn(false); app.refresh(); drawer.close(); if (location.hash === '#/admin') location.hash = '#/'; },
     export: exportFile,
     discard() { settings.discard(); app.refresh(); render(); },
@@ -201,6 +253,14 @@
   window.SkpAdmin = {
     isIn,
     init(hooks) { app = hooks; },
+    /** ข้อมูลอัลบั้มเปลี่ยนขณะเปิดแผงอยู่ อัปเดตตัวเลขโดยไม่รบกวนช่องที่กำลังพิมพ์ */
+    sync() {
+      const at = document.activeElement;
+      if (!drawer.open || !isIn() || (at && drawer.contains(at) && /INPUT|SELECT/.test(at.tagName))) return;
+      const keep = ['apiMsg', 'cacheMsg', 'fileMsg'].map(id => [id, $('#' + id) && $('#' + id).textContent]);
+      render();
+      keep.forEach(([id, t]) => { if (t) $('#' + id).textContent = t; });
+    },
     open() { render(); if (!drawer.open) drawer.showModal(); }
   };
 })();

@@ -6,7 +6,7 @@
   const store = window.SkpApi.store;
   const KEYS = { hidden: 'skp_hidden_albums', pinned: 'skp_pinned_albums', theme: 'skp_theme_v2', photos: 'skp_photo_overrides' };
   const PUBLISHED = 'skp:published';
-  const DEFAULTS = { accent: '#1E3A7B', cardRatio: '4/3', pageSize: window.SKP_CONFIG.PAGE_SIZE || 12, showStats: true, hidden: [], pinned: [], photos: {} };
+  const DEFAULTS = { accent: '#1E3A7B', cardRatio: '4/3', pageSize: window.SKP_CONFIG.PAGE_SIZE || 12, showStats: true, hidden: [], pinned: [], photos: {}, apiUrl: '' };
 
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
   /** ตัวหนังสือบนปุ่มเป็นสีขาว สีหลักจึงต้องเข้มพอ (WCAG 4.5:1) */
@@ -36,7 +36,8 @@
       showStats: s.showStats !== false,
       hidden: ids(s.hidden),
       pinned: ids(s.pinned),
-      photos
+      photos,
+      apiUrl: window.SkpApi.validUrl(s.apiUrl) ? s.apiUrl : ''
     };
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
