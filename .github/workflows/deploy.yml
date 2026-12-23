@@ -15,50 +15,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - name: Build CSS
-        run: |
-          npm ci
-          npm run css
-      - name: Collect public files
-        run: |
-          mkdir _site
-          cp -r .nojekyll index.html settings.json assets js public _site/
-          # เลขเวอร์ชันต่อท้ายไฟล์ กันเบราว์เซอร์ใช้ JS/CSS เก่ากับ HTML ใหม่
-          sed -i "s/?v=dev/?v=${GITHUB_SHA::12}/g" _site/index.html
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  # แยกงานจาก build เพื่อให้ artifact พร้อมก่อน ถ้าอยู่งานเดียวกัน GitHub บางครั้งหา artifact ไม่เจอ
   deploy:
-    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    outputs:
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+      - name: Build static site
+        run: |
+          npm ci
+          npm run css
+          mkdir _site
+          cp -r index.html settings.json assets js public _site/
+          # เลขเวอร์ชันต่อท้ายไฟล์ กันเบราว์เซอร์ใช้ JS/CSS เก่ากับ HTML ใหม่
+          sed -i "s/?v=dev/?v=${GITHUB_SHA::12}/g" _site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      # GitHub ใช้เวลาสักครู่กว่าจะเห็น artifact ที่เพิ่งอัปโหลด ถ้า deploy ทันทีจะเจอ
+      # "No artifacts named github-pages were found" เป็นบางครั้ง ห้ามลบขั้นนี้
+      - name: Wait for artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 30); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" --jq '[.artifacts[] | select(.expired | not)] | length' || echo 0)
+            echo "ครั้งที่ $i พบ artifact $n"
+            [ "$n" -ge 1 ] 2>/dev/null && { sleep 3; exit 0; }
+            sleep 4
+          done
+          echo "::error::GitHub ยังไม่เห็น artifact github-pages ภายใน 2 นาที"
+          exit 1
       - id: deployment
-        uses: actions/deploy-pages@v4
-
-  verify:
-    needs: deploy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+        uses: actions/deploy-pages@v5
       - name: Verify live site
         env:
-          URL: ${{ needs.deploy.outputs.url }}
+          URL: ${{ steps.deployment.outputs.page_url }}
         run: |
           v="${GITHUB_SHA::12}"
           for i in $(seq 1 12); do

@@ -124,6 +124,7 @@ if (!data.ok) throw new Error(data.error || 'API error');
 - ใช้ hash route (`#/album/<id>`) เพราะ Pages ไม่มี rewrite
 - push เข้า `main` แล้ว `.github/workflows/deploy.yml` จะ build และเผยแพร่เอง โดยส่งเฉพาะ `index.html`, `settings.json`, `assets/`, `js/`, `public/` ถ้าเพิ่มโฟลเดอร์ที่หน้าเว็บใช้ ต้องแก้ขั้น Collect ใน workflow ด้วย
 - ไฟล์ JS และ CSS ใน `index.html` ต้องมี `?v=dev` ต่อท้าย workflow จะเปลี่ยนเป็นเลข commit กันเบราว์เซอร์ใช้ JS เก่ากับ HTML ใหม่จนเว็บพัง
+- workflow เป็น job เดียว ห้ามลบขั้น "Wait for artifact" เพราะ deploy จะล้มเป็นบางครั้งด้วย "No artifacts named github-pages were found"
 - คง `.nojekyll` และ `index.html` ไว้ที่ root
 - เพิ่มหรือเปลี่ยนคลาส Tailwind แล้วรัน `npm install` และ `npm run css` จากนั้น commit `assets/style.css`
 
