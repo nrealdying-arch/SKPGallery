@@ -7,7 +7,7 @@
 
 ## เชื่อมต่อ Google Drive
 
-1. สร้างโปรเจกต์ที่ script.google.com แล้ววาง `apps-script/Code.gs` และ `apps-script/appsscript.json`
+1. สร้างโปรเจกต์ที่ script.google.com แล้ววาง `scripts/apps-script/Code.gs` และ `scripts/apps-script/appsscript.json`
 2. ใส่ ID โฟลเดอร์หลักที่ `ROOT_FOLDER_ID` **ในหน้า Apps Script เท่านั้น** (ID คือส่วนท้ายของลิงก์ `drive.google.com/drive/folders/<ID>`)
    repo นี้เป็นสาธารณะ และใครได้ ID ไปจะเปิดดูได้ทั้งโฟลเดอร์ จึงไม่เก็บไว้ที่นี่
 3. รันฟังก์ชัน `checkPrivacy` ดูว่าอัลบั้มไหนถูกตัดบ้าง แล้วรัน `setup` หนึ่งครั้ง

@@ -1,6 +1,6 @@
 /* ตั้งค่าเว็บไซต์ทั้งหมดอยู่ในไฟล์นี้ */
 window.SKP_CONFIG = {
-  /* ลิงก์ Web App ของ apps-script/Code.gs (Deploy > New deployment > Web app)
+  /* ลิงก์ Web App ของ scripts/apps-script/Code.gs (Deploy > New deployment > Web app)
      Execute as: Me   Who has access: Anyone   ลิงก์ต้องลงท้ายด้วย /exec
      ตัวอย่าง: API_URL: 'https://script.google.com/macros/s/AKfycb.../exec',
 

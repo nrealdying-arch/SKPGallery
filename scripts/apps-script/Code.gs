@@ -19,7 +19,21 @@
  *     ตรวจได้ด้วยการรัน checkPrivacy()
  *   - การตัดนี้มีผลกับเว็บเท่านั้น คนที่มีลิงก์ Drive ยังเปิดโฟลเดอร์ได้ ของที่ห้ามเผยแพร่ต้องย้ายออกจากโฟลเดอร์ที่แชร์
  *
- * ครั้งแรก: เลือกฟังก์ชัน setup แล้วกด Run หนึ่งครั้ง
+ * วิธีติดตั้ง
+ *   1. script.google.com > New project > ตั้งชื่อ SKP GALLERY API
+ *   2. Project Settings > ติ๊ก Show "appsscript.json" manifest file in editor
+ *   3. กลับมาที่ Editor วางไฟล์นี้ทับ Code.gs และวาง appsscript.json ทับของเดิม แล้วบันทึก
+ *      (appsscript.json เปิดบริการ Drive API v3 และกำหนดสิทธิ์แบบอ่านอย่างเดียวให้แล้ว)
+ *   4. ใส่ ID โฟลเดอร์หลักที่ ROOT_FOLDER_ID ด้านล่าง ในหน้า Apps Script เท่านั้น
+ *      repo เป็นสาธารณะ และใครได้ ID จะเปิดดูได้ทั้งโฟลเดอร์
+ *   5. เลือก checkPrivacy > Run > อนุญาตสิทธิ์ แล้วอ่านรายชื่ออัลบั้มที่ถูกตัดใน log
+ *   6. เลือก setup > Run หนึ่งครั้ง เริ่มนับรูปและเลือกปก แล้วทำต่อเองเบื้องหลังจนครบ
+ *   7. Deploy > New deployment > Web app
+ *      Execute as: Me   Who has access: Anyone   แล้วคัดลอกลิงก์ที่ลงท้ายด้วย /exec
+ *   8. ใส่ลิงก์ใน js/config.js แล้ว push:  API_URL: 'https://script.google.com/macros/s/.../exec'
+ *      หรือวางในแผงแอดมินของเว็บ กด "ทดสอบการเชื่อมต่อ"
+ *
+ * แก้โค้ดภายหลัง: Deploy > Manage deployments > Edit > New version ลิงก์จะเป็นอันเดิม
  */
 
 // ───────────── ตั้งค่า ─────────────

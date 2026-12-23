@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry1.outputs.page_url || steps.retry2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Build static site
@@ -34,11 +34,21 @@ jobs:
         with:
           path: _site
       - uses: actions/configure-pages@v5
+      # GitHub บางครั้งยังไม่เห็น artifact ที่เพิ่งอัปโหลด ("No artifacts named github-pages")
+      # ลอง deploy ซ้ำด้วย artifact เดิมได้อีกสองครั้ง
       - id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - id: retry1
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - id: retry2
+        if: steps.retry1.outcome == 'failure'
         uses: actions/deploy-pages@v5
       - name: Verify live site
         env:
-          URL: ${{ steps.deployment.outputs.page_url }}
+          URL: ${{ steps.deployment.outputs.page_url || steps.retry1.outputs.page_url || steps.retry2.outputs.page_url }}
         run: |
           v="${GITHUB_SHA::12}"
           for i in $(seq 1 12); do
@@ -52,7 +62,7 @@ jobs:
             echo "$code  $f"
             [ "$code" = 200 ] || fail=1
           done
-          for f in apps-script/Code.gs README.md .env; do
+          for f in scripts/apps-script/Code.gs README.md .env; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "${URL}${f}")
             echo "$code  $f (ต้องไม่ถูกเผยแพร่)"
             [ "$code" = 404 ] || fail=1

@@ -18,8 +18,8 @@
 | `js/app.js` | การแสดงผลและการทำงานทั้งหมด |
 | `js/demo-data.js` | ข้อมูลตัวอย่าง |
 | `assets/` | โลโก้ และ CSS ที่คอมไพล์แล้ว |
-| `apps-script/Code.gs`, `appsscript.json` | API |
-| `apps-script/PermissionAudit.gs` | ตรวจสิทธิ์โฟลเดอร์ (แยกเป็นอีกโปรเจกต์) |
+| `scripts/apps-script/Code.gs`, `appsscript.json` | API |
+| `scripts/apps-script/PermissionAudit.gs` | ตรวจสิทธิ์โฟลเดอร์ (แยกเป็นอีกโปรเจกต์) |
 | `src/input.css`, `tailwind.config.js`, `package.json` | ใช้เมื่อแก้คลาส Tailwind เท่านั้น |
 
 ## 1. ตั้งสิทธิ์ Google Drive
