@@ -1,0 +1,94 @@
+# คู่มือติดตั้ง SKP GALLERY
+
+เว็บ static ล้วน (HTML + Tailwind + Vanilla JS) ดึงอัลบั้มจาก Google Drive ผ่าน Google Apps Script
+เปิด `index.html` ดูได้เลย ถ้ายังไม่ใส่ลิงก์ API จะเห็นข้อมูลตัวอย่าง
+
+## ไฟล์ในโปรเจกต์
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `index.html` | โครงหน้าเว็บ |
+| `js/config.js` | **ไฟล์เดียวที่ต้องแก้:** ลิงก์ API โลโก้ ข้อมูลติดต่อ โซเชียล |
+| `js/api.js` | เรียก Apps Script และแคช 2 ชั้น |
+| `js/app.js` | การแสดงผลและการทำงานทั้งหมด |
+| `js/demo-data.js` | ข้อมูลตัวอย่าง |
+| `assets/` | โลโก้ และ CSS ที่คอมไพล์แล้ว |
+| `apps-script/Code.gs`, `appsscript.json` | API |
+| `apps-script/PermissionAudit.gs` | ตรวจสิทธิ์โฟลเดอร์ (แยกเป็นอีกโปรเจกต์) |
+| `src/input.css`, `tailwind.config.js`, `package.json` | ใช้เมื่อแก้คลาส Tailwind เท่านั้น |
+
+## 1. ตั้งสิทธิ์ Google Drive
+
+โฟลเดอร์หลักและโฟลเดอร์ย่อยทั้งหมดต้องเป็น **ทุกคนที่มีลิงก์ → ผู้มีสิทธิ์อ่าน**
+อย่าใช้ "เอดิเตอร์" เพราะทุกคนที่มีลิงก์จะลบหรือแก้รูปได้
+
+ตรวจทั้งหมดในครั้งเดียว:
+
+1. ไปที่ script.google.com → **New project** (แยกจาก API) แล้ววาง `PermissionAudit.gs`
+2. กด **+** ข้าง Services → เลือก **Google Drive API** v3 → Add
+3. เลือก `auditPermissions` → Run ผลอยู่ใน Execution log และ Google Sheets (ลิงก์อยู่ใน log)
+4. ถ้าต้องการให้สคริปต์ตั้งสิทธิ์ ให้รัน `fixPermissions` ค่าเริ่มต้นเป็นโหมดซ้อม แก้ `DRY_RUN` เป็น `false` เมื่อตรวจรายการแล้ว
+
+บัญชีที่รันต้องเป็นเจ้าของหรือเอดิเตอร์จึงจะเห็นบทบาทและตั้งสิทธิ์ได้
+
+## 2. ติดตั้ง API
+
+1. script.google.com → **New project**
+2. Project Settings → ติ๊ก **Show "appsscript.json" manifest file in editor**
+3. วาง `appsscript.json` และ `Code.gs` ทับของเดิม แล้วบันทึก
+   แก้ `ROOT_FOLDER_ID` ใน Apps Script เป็น ID ของโฟลเดอร์หลัก (อย่า commit ID จริง เพราะ repo เป็นสาธารณะ) `PermissionAudit.gs` ก็เช่นกันที่ `AUDIT_ROOT_ID`
+4. เลือกฟังก์ชัน `setup` → **Run** → อนุญาตสิทธิ์
+   สคริปต์จะนับรูปและหาหน้าปก รอบละไม่เกิน 4.5 นาที แล้วทำต่อเองจนครบ รูปมีมาก รอบแรกอาจใช้เวลาหลายรอบ ระหว่างนั้นการ์ดจะขึ้นว่า "กำลังนับรูป"
+5. **Deploy → New deployment → Web app**: Execute as = **Me**, Who has access = **Anyone**
+6. คัดลอกลิงก์ที่ลงท้ายด้วย `/exec` ไปใส่ `API_URL` ใน `js/config.js`
+
+แก้ `Code.gs` ภายหลัง: **Deploy → Manage deployments → Edit → New version** ลิงก์จะเป็นอันเดิม
+
+ปรับได้ที่ต้นไฟล์ `Code.gs`: `HIDE_ALBUMS` (อัลบั้มที่ไม่แสดง), `SKIP_SUBFOLDERS`, `CATEGORY_RULES`
+ระบุหมวดเองได้ในชื่อโฟลเดอร์ เช่น `69-12-19 [กีฬาสี] แข่งขันกีฬาสีครู`
+
+**รหัสล้างแคช (ไม่บังคับ):** Project Settings → Script Properties → เพิ่ม `CLEAR_CACHE_TOKEN` แล้วใส่รหัสเดียวกันที่หน้า `#/admin` ของเว็บ ถ้าไม่ตั้ง ใครก็กดล้างได้ แต่จำกัดนาทีละครั้ง
+
+## 3. ขึ้น GitHub Pages
+
+ก่อน push ทุกครั้งให้รัน `bash scripts/preflight.sh` (Windows ใช้ Git Bash) เพื่อตรวจขนาดไฟล์และไฟล์ที่ไม่ควรขึ้น repo
+
+1. Settings > Pages > Source: **GitHub Actions** (ตั้งครั้งเดียว)
+2. push เข้า `main` แล้ว `.github/workflows/deploy.yml` จะคอมไพล์ CSS และเผยแพร่ให้เอง ดูผลได้ที่แท็บ Actions
+3. เปิด https://nrealdying-arch.github.io/SKPGallery/
+
+workflow ส่งขึ้นเว็บเฉพาะ `index.html`, `assets/` และ `js/` (`.nojekyll` มีไว้เผื่อเปลี่ยนไป deploy จาก branch)
+ทุก path เป็นแบบ relative จึงใช้กับ subpath ได้เลย
+Vercel: Import repository → Framework Preset: **Other** → ใน Build and Output Settings ให้ Override **Build Command** เป็นค่าว่าง และ **Output Directory** เป็น `.` → Deploy
+
+`API_URL` เปิดเผยในหน้าเว็บได้ เพราะ API อ่านได้อย่างเดียวและไม่ส่ง ID โฟลเดอร์ออกไป อย่าใส่รหัสใดๆ ใน `config.js`
+
+## 4. การแคช
+
+| ชั้น | เก็บอะไร | อายุ |
+|---|---|---|
+| Map ในหน่วยความจำ | ทุกอย่างที่โหลดแล้ว | จนปิดแท็บ |
+| localStorage | รายชื่ออัลบั้ม + 8 อัลบั้มล่าสุด | 20 นาที (`CACHE_MINUTES`) |
+| CacheService | `albums`, `album_<id>` (บีบอัดและแบ่งชิ้นละไม่เกิน 100 KB) | 5 นาที / 1 ชม. |
+| Script Properties | สถิติ: จำนวนรูป ปก วิว ถูกใจ | ถาวร อัปเดตทุก 2 ชม. |
+
+สถิติไม่ได้เก็บใน CacheService เพราะแคชอยู่ได้ไม่เกิน 6 ชม. และการนับใหม่ใช้เวลานาน
+แคชหมดอายุแล้วเว็บจะแสดงของเดิมทันที แล้วอัปเดตเบื้องหลัง
+
+## 5. วิธีทดสอบ (F12 → Network)
+
+- **API:** เปิด `<ลิงก์ /exec>?action=albums` ต้องได้ JSON ที่ขึ้นต้นด้วย `{"ok":true`
+- **ไม่มี preflight:** กรอง `exec` ต้องเห็นเฉพาะ GET (302 แล้ว 200) ไม่มี OPTIONS
+- **แคช:** โหลดหน้าซ้ำภายใน 20 นาที ต้องไม่มีคำขอ `action=albums`
+- **ล้างแคช:** กด "รีเฟรชข้อมูล" ต้องเห็น `clearCache` ตามด้วย `albums`
+- **ยกเลิกคำขอ:** เปิดอัลบั้มแล้วรีบกดกลับ คำขอ `action=album` ต้องขึ้น (canceled) ส่วนการค้นหาและเปลี่ยนหมวดกรองในเครื่อง ไม่ส่งคำขอใหม่
+- **Lazy loading:** กรอง Img แล้วเลื่อนลง รูปจะทยอยโหลด
+- **สิทธิ์รูป:** เปิด `https://lh3.googleusercontent.com/d/<FILE_ID>=w600` ในหน้าต่างไม่ระบุตัวตน
+
+## 6. ปัญหาที่พบบ่อย
+
+- **ขึ้น CORS error:** ส่วนใหญ่เป็นเพราะ Web App ไม่ได้ตั้งเป็น Anyone หรือสคริปต์ error แล้วส่งหน้า HTML กลับมา `ContentService` ตั้ง `Access-Control-Allow-Origin` เองไม่ได้ Google เป็นผู้ใส่ให้เมื่อสคริปต์ตอบสำเร็จ
+- **ไม่มีตัวเลือก Anyone:** บัญชีโรงเรียนอาจถูกผู้ดูแลระบบจำกัด ให้ผู้ดูแลเปิดให้
+- **บางรูปไม่ขึ้น:** เปิด `#/admin` แล้วเปิดโหมดป้ายเตือน รูปที่เปิดไม่ได้จะมีป้ายกำกับ ถ้าเป็นทุกรูปพร้อมกัน อาจเป็น Google จำกัดการโหลดชั่วคราว
+- **อัลบั้มหาย:** อัลบั้มที่มีแต่วิดีโอหรือไม่มีรูปจะไม่แสดง และดู `HIDE_ALBUMS`
+- **แก้คลาส Tailwind:** รัน `npm install` แล้ว `npm run css`

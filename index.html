@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="th" class="scroll-smooth">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SKP GALLERY | คลังภาพกิจกรรมและความประทับใจ</title>
+  <meta name="description" content="คลังภาพกิจกรรมโรงเรียนนวมินทราชินูทิศ สวนกุหลาบวิทยาลัย ปทุมธานี">
+  <meta name="theme-color" content="#4A2346">
+  <link rel="icon" href="./assets/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="./assets/style.css">
+</head>
+<body class="relative min-h-screen flex flex-col bg-[#FBFAFC] font-sans text-stone-800 antialiased">
+
+  <!-- คลื่นสีพาสเทลด้านบน -->
+  <svg class="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[460px] w-full" viewBox="0 0 1440 460" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="w1" x1="0" x2="1"><stop stop-color="#FBE3EC"/><stop offset="1" stop-color="#E9DCF0"/></linearGradient>
+      <linearGradient id="w2" x1="0" x2="1"><stop stop-color="#EEDDF0"/><stop offset="1" stop-color="#FCE8EE"/></linearGradient>
+    </defs>
+    <path fill="url(#w1)" opacity=".75" d="M0 0h1440v250c-190 90-370 20-600 60S330 460 0 330z"/>
+    <path fill="url(#w2)" opacity=".7" d="M0 0h1440v150c-260 130-480-20-760 60S220 300 0 210z"/>
+    <path fill="#fff" opacity=".45" d="M0 0h1440v60c-300 90-560-10-820 40S180 170 0 110z"/>
+  </svg>
+
+  <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2">ข้ามไปเนื้อหา</a>
+
+  <header class="sticky top-0 z-30 border-b border-plum/10 bg-white/85 backdrop-blur">
+    <div class="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6">
+      <a href="#/" class="flex shrink-0 items-center gap-3">
+        <img data-logo alt="ตราโรงเรียน" width="48" height="48" class="h-12 w-12 rounded-full object-contain">
+        <span class="whitespace-nowrap text-lg font-bold text-plum">SKP GALLERY</span>
+      </a>
+      <nav id="nav" aria-label="เมนูหลัก" class="absolute inset-x-0 top-full hidden flex-col border-b border-plum/10 bg-white p-3 shadow-lg lg:static lg:mx-auto lg:flex lg:flex-row lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none">
+        <a class="nav-link" data-nav="home" href="#/">หน้าแรก</a>
+        <a class="nav-link" data-nav="albums" href="#/albums">อัลบั้มทั้งหมด</a>
+        <a class="nav-link" data-nav="latest" href="#/latest">กิจกรรมล่าสุด</a>
+        <a class="nav-link" data-nav="categories" href="#/categories">หมวดหมู่</a>
+        <a class="nav-link" data-nav="about" href="#/about">เกี่ยวกับเรา</a>
+        <a class="nav-link" data-nav="contact" href="#/contact">ติดต่อเรา</a>
+      </nav>
+      <div class="ml-auto flex items-center gap-2 lg:ml-0">
+        <label class="relative hidden sm:block">
+          <span class="sr-only">ค้นหาอัลบั้ม</span>
+          <svg class="icon absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500"><use href="#i-search"/></svg>
+          <input data-search type="search" placeholder="ค้นหา" class="h-10 w-36 rounded-full border border-stone-300 bg-white pl-9 pr-3 text-sm focus:border-plum focus:outline-none focus:ring-2 focus:ring-plum/25 xl:w-44">
+        </label>
+        <a href="#/liked" title="อัลบั้มที่ถูกใจ" aria-label="อัลบั้มที่ฉันถูกใจ" class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-plum text-white hover:bg-plum-dark">
+          <svg class="icon h-5 w-5"><use href="#i-user"/></svg>
+        </a>
+        <button id="menuBtn" type="button" aria-label="เปิดเมนู" aria-expanded="false" aria-controls="nav" class="grid h-10 w-10 place-items-center rounded-full text-plum hover:bg-plum/10 lg:hidden">
+          <svg class="icon h-6 w-6"><use href="#i-menu"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="mx-auto w-full max-w-7xl flex-1 px-4 pb-16 sm:px-6">
+    <p id="demoNote" hidden class="mt-4 rounded-lg bg-amber-100 px-4 py-2 text-sm text-amber-950">กำลังแสดงข้อมูลตัวอย่าง ใส่ลิงก์ Apps Script ใน <code>js/config.js</code> เพื่อดึงอัลบั้มจริงทั้งหมด</p>
+
+    <section id="hero" class="py-12 text-center sm:py-16">
+      <h1 class="text-4xl font-bold text-plum sm:text-6xl">SKP GALLERY</h1>
+      <p class="mt-3 text-xl font-medium sm:text-2xl">คลังภาพกิจกรรมและความประทับใจ</p>
+      <p class="mt-2 text-stone-600">บันทึกทุกความทรงจำและกิจกรรมสำคัญของพวกเรา</p>
+      <label class="relative mx-auto mt-8 block max-w-2xl">
+        <span class="sr-only">ค้นหาอัลบั้มกิจกรรม</span>
+        <svg class="icon absolute left-5 top-1/2 h-5 w-5 -translate-y-1/2 text-plum"><use href="#i-search"/></svg>
+        <input data-search type="search" placeholder="ค้นหาอัลบั้มกิจกรรม..." class="h-14 w-full rounded-full border border-stone-200 bg-white pl-14 pr-6 text-base shadow-soft focus:border-plum focus:outline-none focus:ring-4 focus:ring-plum/20">
+      </label>
+    </section>
+
+    <section id="listView">
+      <h2 id="listTitle" class="pb-5 pt-10 text-3xl font-bold text-plum"></h2>
+      <div id="pills" role="group" aria-label="กรองตามหมวดหมู่" class="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:flex-wrap sm:px-0 lg:justify-center"></div>
+      <div class="mb-6 mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+        <p id="stats" class="min-h-6 text-center text-stone-600" aria-live="polite"></p>
+        <button id="refreshBtn" type="button" class="rounded-lg px-3 py-2 text-sm font-medium text-plum underline-offset-4 hover:underline disabled:opacity-50">รีเฟรชข้อมูล</button>
+      </div>
+      <p id="notice" hidden role="status" class="mb-6 rounded-lg bg-amber-100 px-4 py-3 text-center text-sm text-amber-950"></p>
+      <div id="grid" class="grid grid-cols-1 gap-6 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"></div>
+      <div id="pager" class="mt-10 grid items-center gap-5 lg:grid-cols-[1fr_auto_1fr]"></div>
+    </section>
+
+    <section id="pageView" hidden class="pt-10"></section>
+  </main>
+
+  <footer class="border-t border-plum/10 bg-white">
+    <div class="mx-auto flex max-w-7xl flex-col items-center gap-5 px-4 py-8 text-sm text-stone-600 sm:px-6 lg:flex-row lg:justify-between">
+      <p class="shrink-0 whitespace-nowrap">SKP GALLERY © 2026 • สงวนลิขสิทธิ์</p>
+      <nav id="footLinks" aria-label="หมวดหมู่ด่วน" class="flex flex-wrap justify-center gap-x-4 gap-y-2"></nav>
+      <div id="social" class="flex gap-2"></div>
+    </div>
+  </footer>
+
+  <dialog id="lightbox" aria-label="ดูภาพ" class="m-0 h-dvh max-h-none w-screen max-w-none bg-[#140a13] text-white">
+    <div class="flex h-full flex-col">
+      <div class="flex items-center gap-1 px-3 py-2">
+        <p id="lbCount" class="mr-auto truncate px-2 text-sm" aria-live="polite"></p>
+        <button id="lbZoom" type="button" class="lb-btn" aria-label="ซูม"><svg class="icon h-5 w-5"><use href="#i-zoom"/></svg></button>
+        <a id="lbSave" class="lb-btn" aria-label="ดาวน์โหลดรูปต้นฉบับ" title="ดาวน์โหลดรูปต้นฉบับ" target="_blank" rel="noopener"><svg class="icon h-5 w-5"><use href="#i-down"/></svg></a>
+        <button id="lbClose" type="button" class="lb-btn" aria-label="ปิด"><svg class="icon h-5 w-5"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="relative min-h-0 flex-1">
+        <div id="lbStage" class="flex h-full w-full overflow-auto"><img id="lbImg" alt="" class="m-auto" referrerpolicy="no-referrer"></div>
+        <button id="lbPrev" type="button" class="lb-btn absolute left-2 top-1/2 -translate-y-1/2 bg-black/50" aria-label="รูปก่อนหน้า"><svg class="icon h-6 w-6"><use href="#i-left"/></svg></button>
+        <button id="lbNext" type="button" class="lb-btn absolute right-2 top-1/2 -translate-y-1/2 bg-black/50" aria-label="รูปถัดไป"><svg class="icon h-6 w-6"><use href="#i-right"/></svg></button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ไอคอนเส้น -->
+  <svg class="hidden" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5S3 15 3 8.8A4.8 4.8 0 0 1 12 6.5a4.8 4.8 0 0 1 9 2.3c0 6.2-9 11.7-9 11.7z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 4 4 3-3 4 4"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v6M8 11h6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/></symbol>
+  </svg>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/demo-data.js"></script>
+  <script src="./js/api.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

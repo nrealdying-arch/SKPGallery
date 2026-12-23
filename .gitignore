@@ -1,0 +1,68 @@
+# dependencies
+node_modules/
+
+# build / cache / temp / log
+dist/
+build/
+out/
+_site/
+.cache/
+.parcel-cache/
+.vite/
+.next/
+coverage/
+tmp/
+temp/
+logs/
+*.log
+*.tmp
+*.bak
+
+# ค่าลับ
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/settings.local.json
+
+# ไฟล์บีบอัด
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz
+
+# ไฟล์ต้นฉบับภาพ วิดีโอ และ 3D (เก็บใน Google Drive ไม่ใช่ใน repo)
+*.arw
+*.dng
+*.cr2
+*.cr3
+*.nef
+*.raf
+*.psd
+*.psb
+*.ai
+*.mp4
+*.mov
+*.mts
+*.avi
+*.mkv
+*.wav
+*.blend
+*.blend1
+*.fbx
+*.obj
+*.stl
+*.glb
+*.gltf
+*.max
+*.skp
+
+# ระบบปฏิบัติการ / editor
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

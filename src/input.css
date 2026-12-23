@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid #A05C98; outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+}
+@layer components {
+  .icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .icon.liked { fill: currentColor; }
+  .nav-link { @apply whitespace-nowrap rounded-lg px-3 py-2.5 text-[15px] font-medium text-stone-700 hover:text-plum aria-[current=page]:font-semibold aria-[current=page]:text-plum; }
+  .pill { @apply shrink-0 whitespace-nowrap rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:border-plum hover:text-plum aria-[current=true]:border-plum aria-[current=true]:bg-plum aria-[current=true]:text-white; }
+  .page-btn { @apply grid h-10 min-w-10 place-items-center rounded-lg px-2 text-sm font-medium text-stone-700 hover:bg-plum/10 disabled:opacity-35 disabled:hover:bg-transparent aria-[current=page]:bg-plum aria-[current=page]:text-white; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-full bg-plum px-7 py-3 font-medium text-white hover:bg-plum-dark; }
+  .lb-btn { @apply grid h-11 w-11 shrink-0 place-items-center rounded-full text-white hover:bg-white/20 disabled:invisible; }
+  .skeleton { @apply animate-pulse bg-stone-200; }
+}
+#lbImg { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+#lbImg.zoomed { max-width: none; max-height: none; width: 220%; flex-shrink: 0; cursor: zoom-out; }
+#lbImg.loading { opacity: .35; }
+/* แถวรูปสูงเท่ากัน กว้างตามสัดส่วนจริงของแต่ละรูป */
+.photo-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.photo-row::after { content: ""; flex-grow: 1000; }
+.photo { --h: 130px; flex: var(--r) 1 calc(var(--r) * var(--h)); aspect-ratio: var(--r); max-width: calc(var(--r) * var(--h) * 1.7); }
+@media (min-width: 640px) { .photo { --h: 210px; } }
