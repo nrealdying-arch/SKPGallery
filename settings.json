@@ -4,7 +4,9 @@
   "cardRatio": "4/3",
   "pageSize": 12,
   "showStats": true,
-  "hidden": [],
+  "hidden": [
+    "35WmoGCFXS-h"
+  ],
   "pinned": [],
   "photos": {},
   "apiUrl": ""

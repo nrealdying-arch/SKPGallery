@@ -84,26 +84,66 @@ function scanFolders_() {
 
   while (level.length && complete) {
     const next = [];
-    for (let i = 0; i < level.length; i += 30) {
+    for (let i = 0; i < level.length; i += 100) {
       if (Date.now() - started > 4 * 60 * 1000) { complete = false; break; }
-      const q = '(' + level.slice(i, i + 30).map(id => "'" + id + "' in parents").join(' or ') + ") and trashed = false and mimeType = 'application/vnd.google-apps.folder'";
-      let pageToken;
-      do {
-        const res = Drive.Files.list({ q: q, pageSize: 1000, pageToken: pageToken, fields: 'nextPageToken, files(' + fields + ')', supportsAllDrives: true, includeItemsFromAllDrives: true });
-        (res.files || []).forEach(f => {
+      listByFolder_(level.slice(i, i + 100), "mimeType = 'application/vnd.google-apps.folder'", fields).forEach(r => {
+        if (r.error) { complete = false; console.warn(r.error); }
+        r.files.forEach(f => {
           if (pathOf[f.id]) return;
-          const parent = (f.parents || []).find(p => pathOf[p]);
-          pathOf[f.id] = (parent ? pathOf[parent] + ' / ' : '') + f.name;
+          pathOf[f.id] = pathOf[r.id] + ' / ' + f.name;
           rows.push(toRow_(f, pathOf[f.id]));
           next.push(f.id);
         });
-        pageToken = res.nextPageToken;
-      } while (pageToken);
+      });
     }
     level = next;
   }
   probeUnknown_(rows.filter(r => r.status === 'UNKNOWN'), started);
   return { rows: rows, complete: complete };
+}
+
+/**
+ * ถามลูกของหลายโฟลเดอร์พร้อมกัน แยกคำขอละหนึ่งโฟลเดอร์
+ * ห้ามรวมเป็น "'A' in parents or 'B' in parents" เพราะกับโฟลเดอร์ที่แชร์ผ่านลิงก์
+ * พบว่ารายการอาจว่างโดยไม่แจ้ง error ทำให้รูปในโฟลเดอร์ซ้อนหาย
+ * คืน [{ id, files, error }] ตามลำดับ ids
+ */
+function listByFolder_(ids, filter, fields) {
+  const done = {};
+  let jobs = ids.map(id => ({ id: id, pageToken: null, tries: 0 }));
+  ids.forEach(id => { done[id] = { id: id, files: [], error: null }; });
+  const headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+  while (jobs.length) {
+    const batch = jobs.splice(0, 20);
+    const responses = UrlFetchApp.fetchAll(batch.map(job => {
+      const query = {
+        q: "'" + job.id + "' in parents and trashed = false" + (filter ? ' and (' + filter + ')' : ''),
+        pageSize: 1000, fields: 'nextPageToken,files(' + fields + ')', supportsAllDrives: true, includeItemsFromAllDrives: true
+      };
+      if (job.pageToken) query.pageToken = job.pageToken;
+      return {
+        url: 'https://www.googleapis.com/drive/v3/files?' + Object.keys(query).map(k => k + '=' + encodeURIComponent(query[k])).join('&'),
+        headers: headers, muteHttpExceptions: true
+      };
+    }));
+    let wait = 0;
+    responses.forEach((res, i) => {
+      const job = batch[i], code = res.getResponseCode(), text = res.getContentText();
+      if (code === 200) {
+        const data = JSON.parse(text);
+        (data.files || []).forEach(f => done[job.id].files.push(f));
+        if (data.nextPageToken) jobs.push({ id: job.id, pageToken: data.nextPageToken, tries: 0 });
+      } else if (job.tries < 3 && (code === 429 || code >= 500 || (code === 403 && /rateLimit|quota/i.test(text)))) {
+        job.tries++;
+        wait = Math.max(wait, 1000 * Math.pow(2, job.tries));
+        jobs.push(job);
+      } else {
+        done[job.id].error = 'Drive ' + code + ': ' + text.slice(0, 200);
+      }
+    });
+    if (wait) Utilities.sleep(wait);
+  }
+  return ids.map(id => done[id]);
 }
 
 function toRow_(f, path) {

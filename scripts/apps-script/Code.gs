@@ -328,7 +328,7 @@ function publicKey_(id) {
 const RAW_EXT = /\.(arw|dng|cr2|cr3|nef|raf|orf|rw2)$/i;
 const WEB_EXT = /\.(jpe?g|png|webp|gif|heic|heif|bmp|tiff?)$/i;
 const WEB_MIME = /^image\/(jpeg|png|webp|gif|heic|heif|bmp|tiff)$/;
-const IMAGE_FIELDS = 'id,name,mimeType,parents,size,hasThumbnail,imageMediaMetadata(width,height,rotation,exposureTime,isoSpeed)';
+const IMAGE_FIELDS = 'id,name,mimeType,size,hasThumbnail,imageMediaMetadata(width,height,rotation,exposureTime,isoSpeed)';
 
 /** 'web' = แสดงได้, 'raw' = ต้นฉบับกล้องที่ Drive มีภาพพรีวิว, null = ไม่ใช่รูป */
 function imageKind_(f) {
@@ -343,12 +343,12 @@ function imageKind_(f) {
 /**
  * รูปทั้งหมดในอัลบั้ม ไล่ทุกชั้น เรียงตามโฟลเดอร์แล้วตามชื่อไฟล์
  * ลำดับที่เลือกใช้: รูปที่แต่งแล้ว → รูปในโฟลเดอร์ต้นฉบับ → ไฟล์ RAW (ใช้ภาพพรีวิวของ Drive)
- * คืน { images, unreadable, forbidden, folderIds }
+ * คืน { images, unreadable, forbidden, videos }
  */
 function listImages_(albumId) {
   const path = {};
   path[albumId] = '';
-  const out = { web: [], raw: [], unreadable: 0, forbidden: 0 };
+  const out = { web: [], raw: [], unreadable: 0, forbidden: 0, videos: 0 };
   const drafts = [];
 
   const walk = (start, collectDrafts) => {
@@ -356,8 +356,8 @@ function listImages_(albumId) {
     for (let depth = 0; depth < MAX_DEPTH && level.length; depth++) {
       const next = [];
       listChildren_(level, out).forEach(f => {
-        const parent = (f.parents || []).find(p => p in path);
-        const base = parent ? path[parent] : '';
+        const parent = f.parentId;
+        const base = path[parent];
         if (f.mimeType === FOLDER_MIME) {
           if (f.id in path) return;
           const name = f.name.trim();
@@ -368,11 +368,12 @@ function listImages_(albumId) {
           else next.push(f.id);
           return;
         }
+        if (/^video\//.test(f.mimeType)) { if (!f.name.startsWith('.')) out.videos++; return; }
         const kind = imageKind_(f);
         if (!kind) return;
         if (isSensitive_(f.name)) { out.forbidden++; return; }
         f.sortKey = base + f.name;
-        f.folder = parent || albumId;
+        f.folder = parent;
         out[kind].push(f);
       });
       level = next;
@@ -383,24 +384,62 @@ function listImages_(albumId) {
   if (!out.web.length && drafts.length) walk(drafts, false);
   const images = out.web.length ? out.web : out.raw;
   images.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
-  return { images: images, unreadable: out.unreadable, forbidden: out.forbidden, folderIds: Object.keys(path) };
+  return { images: images, unreadable: out.unreadable, forbidden: out.forbidden, videos: out.videos };
 }
 
-/** อ่านครั้งละ 30 โฟลเดอร์ ถ้าชุดไหนพังให้อ่านทีละโฟลเดอร์ เพื่อให้เสียเฉพาะโฟลเดอร์ที่มีปัญหา */
-function listChildren_(ids, out) {
-  const query = list => '(' + list.map(id => "'" + id + "' in parents").join(' or ') + ") and trashed = false and (mimeType contains 'image/' or mimeType = '" + FOLDER_MIME + "' or mimeType = 'application/octet-stream')";
-  let files = [];
-  for (let i = 0; i < ids.length; i += 30) {
-    const part = ids.slice(i, i + 30);
-    try {
-      files = files.concat(driveList_(query(part), IMAGE_FIELDS));
-    } catch (err) {
-      if (part.length === 1 && ids.length === 1) throw err;
-      part.forEach(id => {
-        try { files = files.concat(driveList_(query([id]), IMAGE_FIELDS)); } catch (e) { out.unreadable++; }
-      });
-    }
+/**
+ * ถามลูกของหลายโฟลเดอร์พร้อมกัน แยกคำขอละหนึ่งโฟลเดอร์
+ * ห้ามรวมเป็น "'A' in parents or 'B' in parents" เพราะกับโฟลเดอร์ที่แชร์ผ่านลิงก์
+ * พบว่ารายการอาจว่างโดยไม่แจ้ง error ทำให้รูปในโฟลเดอร์ซ้อนหาย
+ * คืน [{ id, files, error }] ตามลำดับ ids
+ */
+function listByFolder_(ids, filter, fields) {
+  const done = {};
+  let jobs = ids.map(id => ({ id: id, pageToken: null, tries: 0 }));
+  ids.forEach(id => { done[id] = { id: id, files: [], error: null }; });
+  const headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+  while (jobs.length) {
+    const batch = jobs.splice(0, 20);
+    const responses = UrlFetchApp.fetchAll(batch.map(job => {
+      const query = {
+        q: "'" + job.id + "' in parents and trashed = false" + (filter ? ' and (' + filter + ')' : ''),
+        pageSize: 1000, fields: 'nextPageToken,files(' + fields + ')', supportsAllDrives: true, includeItemsFromAllDrives: true
+      };
+      if (job.pageToken) query.pageToken = job.pageToken;
+      return {
+        url: 'https://www.googleapis.com/drive/v3/files?' + Object.keys(query).map(k => k + '=' + encodeURIComponent(query[k])).join('&'),
+        headers: headers, muteHttpExceptions: true
+      };
+    }));
+    let wait = 0;
+    responses.forEach((res, i) => {
+      const job = batch[i], code = res.getResponseCode(), text = res.getContentText();
+      if (code === 200) {
+        const data = JSON.parse(text);
+        (data.files || []).forEach(f => done[job.id].files.push(f));
+        if (data.nextPageToken) jobs.push({ id: job.id, pageToken: data.nextPageToken, tries: 0 });
+      } else if (job.tries < 3 && (code === 429 || code >= 500 || (code === 403 && /rateLimit|quota/i.test(text)))) {
+        job.tries++;
+        wait = Math.max(wait, 1000 * Math.pow(2, job.tries));
+        jobs.push(job);
+      } else {
+        done[job.id].error = 'Drive ' + code + ': ' + text.slice(0, 200);
+      }
+    });
+    if (wait) Utilities.sleep(wait);
   }
+  return ids.map(id => done[id]);
+}
+
+const CHILD_FILTER = "mimeType contains 'image/' or mimeType contains 'video/' or mimeType = '" + FOLDER_MIME + "' or mimeType = 'application/octet-stream'";
+
+/** ลูกของทุกโฟลเดอร์ในชั้นนี้ โฟลเดอร์ที่อ่านไม่ได้จะถูกนับ ไม่ทำให้ทั้งอัลบั้มพัง */
+function listChildren_(ids, out) {
+  const files = [];
+  listByFolder_(ids, CHILD_FILTER, IMAGE_FIELDS).forEach(r => {
+    if (r.error) { out.unreadable++; console.warn(r.error); }
+    r.files.forEach(f => { f.parentId = r.id; files.push(f); });
+  });
   return files;
 }
 
@@ -438,12 +477,7 @@ function pickCovers_(images) {
 
 /** ทำไมอัลบั้มนี้ไม่มีรูป พร้อมจำนวนวิดีโอ */
 function emptyReason_(listed) {
-  let videos = 0;
-  for (let i = 0; i < listed.folderIds.length; i += 30) {
-    const q = '(' + listed.folderIds.slice(i, i + 30).map(id => "'" + id + "' in parents").join(' or ') + ") and trashed = false and mimeType contains 'video/'";
-    videos += driveList_(q, 'id,name').filter(f => !f.name.startsWith('.')).length;
-  }
-  return { status: listed.forbidden ? 'forbidden_only' : videos ? 'video_only' : 'empty', videos: videos };
+  return { status: listed.forbidden ? 'forbidden_only' : listed.videos ? 'video_only' : 'empty', videos: listed.videos };
 }
 
 /**
@@ -514,7 +548,9 @@ function refreshStats() {
     const store = PropertiesService.getScriptProperties();
     const props = store.getProperties();
     const age = f => { const s = readStat_(props, f.key); return s ? s.at : 0; };
-    const queue = getFolders_().slice().sort((a, b) => age(a) - age(b));   // ยังไม่เคยนับมาก่อน แล้วเก่าสุด
+    // ยังไม่เคยนับมาก่อน แล้วเก่าสุด อัลบั้มที่เพิ่งนับไม่ถึง 20 ชม. ข้ามไป เพื่อไม่ให้เกินโควตา UrlFetch 20,000 ครั้งต่อวัน
+    const fresh = f => { const s = readStat_(props, f.key); return s && s.status !== 'error' && Date.now() - s.at < 20 * 3600 * 1000; };
+    const queue = getFolders_().filter(f => !fresh(f)).sort((a, b) => age(a) - age(b));
     const missing = queue.filter(f => age(f) === 0).length;
 
     let done = 0;
@@ -543,11 +579,11 @@ function refreshStats() {
 function continueStats() { refreshStats(); }
 
 function writeStat_(store, key, s) {
-  store.setProperty('s2:' + key, [s.count, s.covers.join(','), Date.now(), s.blocked, s.status, s.unreadable, s.videos || 0].join('|'));
+  store.setProperty('s3:' + key, [s.count, s.covers.join(','), Date.now(), s.blocked, s.status, s.unreadable, s.videos || 0].join('|'));
 }
 
 function readStat_(props, key) {
-  const raw = props['s2:' + key];
+  const raw = props['s3:' + key];
   if (!raw) return null;
   const v = raw.split('|');
   return { count: Number(v[0]), covers: v[1] ? v[1].split(',') : [], at: Number(v[2]), blocked: Number(v[3]), status: v[4], unreadable: Number(v[5]), videos: Number(v[6] || 0) };
@@ -562,7 +598,7 @@ let signature_ = null;
 /** แก้รายการที่ต้องตัดแล้วแคชเก่าใช้ไม่ได้ทันที */
 function configSignature_() {
   if (signature_ === null) {
-    const text = [ROOT_FOLDER_ID, TRANSCRIPT].concat(SENSITIVE, HIDE_ALBUMS, DRAFT_SUBFOLDERS).map(String).join('|');
+    const text = ['v3', ROOT_FOLDER_ID, TRANSCRIPT].concat(SENSITIVE, HIDE_ALBUMS, DRAFT_SUBFOLDERS).map(String).join('|');
     signature_ = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text)).slice(0, 8);
   }
   return signature_;
