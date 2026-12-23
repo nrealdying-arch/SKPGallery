@@ -19,7 +19,7 @@
   let app;                         // ฟังก์ชันจาก app.js
   let memorySession = false;       // ใช้แทนเมื่อ sessionStorage ถูกปิด
 
-  const PRESETS = [['#4A2346', 'พลัมเข้ม'], ['#5B2A6E', 'ม่วงองุ่น'], ['#6B2148', 'ไวน์แดง'], ['#3B2A5C', 'ม่วงคราม'], ['#7A3568', 'พลัมสด']];
+  const PRESETS = [['#1E3A7B', 'กรมท่า'], ['#075985', 'ฟ้าเข้ม'], ['#9D174D', 'ชมพูเข้ม'], ['#5B2A6E', 'ม่วง'], ['#4A2346', 'พลัม']];
 
   const isIn = () => { try { return sessionStorage.getItem(SESSION) === '1'; } catch (e) { return memorySession; } };
   function setIn(on) {
@@ -32,7 +32,7 @@
   }
 
   // ───── ยังไม่ล็อกอิน ─────
-  const LIKED_LINK = '<a href="#/liked" class="mb-6 flex items-center gap-3 rounded-xl bg-plum/10 p-4 font-medium text-plum"><svg class="icon h-5 w-5" aria-hidden="true"><use href="#i-heart"/></svg>อัลบั้มที่ฉันถูกใจ</a>';
+  const LIKED_LINK = '<a href="#/liked" class="mb-6 flex items-center gap-3 rounded-xl bg-brand/10 p-4 font-medium text-brand"><svg class="icon h-5 w-5" aria-hidden="true"><use href="#i-heart"/></svg>อัลบั้มที่ฉันถูกใจ</a>';
 
   function loginView() {
     body.innerHTML = `${LIKED_LINK}
@@ -65,6 +65,14 @@
   }
 
   // ───── ล็อกอินแล้ว ─────
+  const SKIPPED = { empty: 'ไม่มีไฟล์', video_only: 'มีแต่วิดีโอ', forbidden_only: 'ห้ามเผยแพร่', blocked: 'ยังไม่เปิดสิทธิ์', error: 'อ่านไม่ได้' };
+  function skippedText() {
+    const count = {};
+    app.skipped().forEach(x => { count[x.reason] = (count[x.reason] || 0) + 1; });
+    const parts = Object.entries(count).map(([k, n]) => `${SKIPPED[k] || 'อื่นๆ'} ${n}`);
+    return parts.length ? `<p class="mt-3 text-sm text-stone-600">อัลบั้มที่ผู้ใช้ทั่วไปไม่เห็น: ${parts.join(', ')}</p>` : '';
+  }
+
   function adminView() {
     const s = settings.current(true);
     const c = app.counts();
@@ -78,7 +86,7 @@
         <p class="mt-1 text-sm">${dirty ? 'ตอนนี้เห็นเฉพาะคุณในเบราว์เซอร์นี้ ให้ Export แล้วอัปโหลด settings.json ทับไฟล์เดิมใน repo ทุกคนจะเห็นภายในไม่กี่นาที' : 'สิ่งที่คุณเห็นคือสิ่งที่ผู้ใช้ทั่วไปเห็น ยกเว้นอัลบั้มที่ซ่อนและป้ายเตือน'}</p>
         <div class="mt-3 flex flex-wrap gap-2">
           <button type="button" class="btn-line" data-do="export">Export JSON</button>
-          <label class="btn-line cursor-pointer focus-within:ring-2 focus-within:ring-plum">Import JSON<input id="importFile" type="file" accept="application/json,.json" class="sr-only"></label>
+          <label class="btn-line cursor-pointer focus-within:ring-2 focus-within:ring-brand">Import JSON<input id="importFile" type="file" accept="application/json,.json" class="sr-only"></label>
           <a class="btn-line" href="${window.SKP_CONFIG.REPO_UPLOAD_URL}" target="_blank" rel="noopener">เปิดหน้าอัปโหลด</a>
           ${dirty ? '<button type="button" class="btn-line" data-do="discard">ทิ้งฉบับร่าง</button>' : ''}
         </div>
@@ -87,8 +95,9 @@
 
       <section class="mb-7">
         <h3 class="mb-1 font-semibold">คัดกรองอัลบั้ม</h3>
-        <p class="mb-3 text-sm text-stone-600">ซ่อนหรือปักหมุดได้จากปุ่มใต้การ์ดแต่ละใบ</p>
-        <div class="flex flex-wrap gap-2">${go('all', 'ทั้งหมด', c.all)}${go('hidden', 'ที่ซ่อน', c.hidden)}${go('empty', 'ไม่มีรูป', c.empty)}${go('pinned', 'ปักหมุด', c.pinned)}${go('warn', 'เตือนสิทธิ์', c.warn)}</div>
+        <p class="mb-3 text-sm text-stone-600">ซ่อนหรือปักหมุดได้จากปุ่มใต้การ์ด เปิดอัลบั้มเพื่อซ่อน กู้คืน หรือเลือกรูปปก</p>
+        <div class="flex flex-wrap gap-2">${go('all', 'ทั้งหมด', c.all)}${go('hidden', 'ที่ซ่อน', c.hidden)}${go('empty', 'ไม่มีรูป', c.empty)}${go('pinned', 'ปักหมุด', c.pinned)}${go('warn', 'เตือนสิทธิ์', c.warn)}${go('error', 'อ่านไม่ได้', c.error)}</div>
+        ${skippedText()}
       </section>
 
       <section class="mb-7 space-y-4">
@@ -99,7 +108,7 @@
           <p id="accentMsg" role="status" class="mt-1 text-sm text-red-700"></p></fieldset>
         <label class="block"><span class="field-label">สัดส่วนรูปปก</span><select id="cardRatio" class="field"><option value="4/3">4:3</option><option value="16/9">16:9</option></select></label>
         <label class="block"><span class="field-label">จำนวนการ์ดต่อหน้า</span><select id="pageSize" class="field">${[...new Set([8, 12, 16, 24, 36, s.pageSize])].sort((a, b) => a - b).map(n => `<option>${n}</option>`).join('')}</select></label>
-        <label class="flex items-center gap-3"><input id="showStats" type="checkbox" class="h-5 w-5 accent-plum" ${s.showStats ? 'checked' : ''}>แสดงยอดวิวและถูกใจบนการ์ด</label>
+        <label class="flex items-center gap-3"><input id="showStats" type="checkbox" class="h-5 w-5 accent-brand" ${s.showStats ? 'checked' : ''}>แสดงยอดวิวและถูกใจบนการ์ด</label>
       </section>
 
       <section class="mb-7">
@@ -110,7 +119,7 @@
         <label class="mt-3 block"><span class="field-label">รหัสล้างแคช ถ้าตั้งไว้ใน Apps Script</span><input id="token" type="password" autocomplete="off" class="field"></label>
       </section>
 
-      <a href="#/admin" class="font-medium text-plum underline">คู่มือตรวจสิทธิ์ Google Drive</a>`;
+      <a href="#/admin" class="font-medium text-brand underline">คู่มือตรวจสิทธิ์ Google Drive</a>`;
 
     $('#cardRatio').value = s.cardRatio;
     $('#pageSize').value = String(s.pageSize);

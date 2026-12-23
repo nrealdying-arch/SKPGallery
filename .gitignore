@@ -18,6 +18,9 @@ logs/
 *.tmp
 *.bak
 
+# ผลคัดรูปด้วย AI ที่เก็บเฉพาะบนเครื่อง
+.curation-cache/
+
 # ค่าลับ
 .env
 .env.*

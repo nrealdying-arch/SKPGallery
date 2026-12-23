@@ -8,9 +8,11 @@
 | ไฟล์ | หน้าที่ |
 |---|---|
 | `index.html` | โครงหน้าเว็บ |
-| `js/config.js` | **ไฟล์เดียวที่ต้องแก้:** ลิงก์ API โลโก้ ข้อมูลติดต่อ โซเชียล |
+| `js/config.js` | **ไฟล์เดียวที่ต้องแก้:** ลิงก์ API ข้อมูลติดต่อ โซเชียล |
 | `settings.json` | ธีม รายการซ่อน และรายการปักหมุดที่ทุกคนเห็น (Export จากแผงแอดมิน) |
 | `js/settings.js`, `js/admin.js` | ฉบับร่างของแอดมิน และแผงแอดมิน |
+| `js/curation.js`, `public/curation-manifest.json` | ผลคัดรูปด้วย AI |
+| `scripts/curate-photos.mjs` | สคริปต์คัดรูป รันบนเครื่องเท่านั้น |
 | `js/api.js` | เรียก Apps Script และแคช 2 ชั้น |
 | `js/app.js` | การแสดงผลและการทำงานทั้งหมด |
 | `js/demo-data.js` | ข้อมูลตัวอย่าง |
@@ -46,7 +48,7 @@
 
 แก้ `Code.gs` ภายหลัง: **Deploy → Manage deployments → Edit → New version** ลิงก์จะเป็นอันเดิม
 
-ปรับได้ที่ต้นไฟล์ `Code.gs`: `HIDE_ALBUMS` (อัลบั้มที่ไม่แสดง), `SKIP_SUBFOLDERS`, `CATEGORY_RULES`
+ปรับได้ที่ต้นไฟล์ `Code.gs`: `HIDE_ALBUMS` (อัลบั้มที่ไม่แสดง), `FORBIDDEN_SUBFOLDERS`, `DRAFT_SUBFOLDERS`, `CATEGORY_RULES`
 ระบุหมวดเองได้ในชื่อโฟลเดอร์ เช่น `69-12-19 [กีฬาสี] แข่งขันกีฬาสีครู`
 
 **รหัสล้างแคช (ไม่บังคับ):** Project Settings → Script Properties → เพิ่ม `CLEAR_CACHE_TOKEN` แล้วใส่รหัสเดียวกันในแผงแอดมินของเว็บ ถ้าไม่ตั้ง ใครก็กดล้างได้ แต่จำกัดนาทีละครั้ง
@@ -59,7 +61,7 @@
 2. push เข้า `main` แล้ว `.github/workflows/deploy.yml` จะคอมไพล์ CSS และเผยแพร่ให้เอง ดูผลได้ที่แท็บ Actions
 3. เปิด https://nrealdying-arch.github.io/SKPGallery/
 
-workflow ส่งขึ้นเว็บเฉพาะ `index.html`, `settings.json`, `assets/` และ `js/` (`.nojekyll` มีไว้เผื่อเปลี่ยนไป deploy จาก branch)
+workflow ส่งขึ้นเว็บเฉพาะ `index.html`, `settings.json`, `assets/`, `js/` และ `public/` (`.nojekyll` มีไว้เผื่อเปลี่ยนไป deploy จาก branch)
 ทุก path เป็นแบบ relative จึงใช้กับ subpath ได้เลย
 Vercel: Import repository → Framework Preset: **Other** → ใน Build and Output Settings ให้ Override **Build Command** เป็นค่าว่าง และ **Output Directory** เป็น `.` → Deploy
 
@@ -92,5 +94,6 @@ Vercel: Import repository → Framework Preset: **Other** → ใน Build and O
 - **ขึ้น CORS error:** ส่วนใหญ่เป็นเพราะ Web App ไม่ได้ตั้งเป็น Anyone หรือสคริปต์ error แล้วส่งหน้า HTML กลับมา `ContentService` ตั้ง `Access-Control-Allow-Origin` เองไม่ได้ Google เป็นผู้ใส่ให้เมื่อสคริปต์ตอบสำเร็จ
 - **ไม่มีตัวเลือก Anyone:** บัญชีโรงเรียนอาจถูกผู้ดูแลระบบจำกัด ให้ผู้ดูแลเปิดให้
 - **บางรูปไม่ขึ้น:** ล็อกอินแอดมินแล้วเปิดอัลบั้มนั้น รูปที่เปิดไม่ได้จะมีป้ายกำกับ ถ้าเป็นทุกรูปพร้อมกัน อาจเป็น Google จำกัดการโหลดชั่วคราว
-- **อัลบั้มหาย:** อัลบั้มที่มีแต่วิดีโอหรือไม่มีรูปจะไม่แสดง และดู `HIDE_ALBUMS`
+- **อัลบั้มหาย:** ล็อกอินแอดมินแล้วดู "อัลบั้มที่ผู้ใช้ทั่วไปไม่เห็น" หรือเปิด `?action=albums` แล้วดู `skippedAlbums` ซึ่งบอกเหตุผล: `empty` ไม่มีไฟล์, `video_only` มีแต่วิดีโอ, `blocked` ยังไม่เปิดสิทธิ์, `error` อ่านไม่ได้, `forbidden_only` มีแต่โฟลเดอร์ห้ามเผยแพร่ และดู `HIDE_ALBUMS`
+- **หน้าปก:** เลือกตามลำดับ แอดมินตั้งเอง, AI, คะแนนจากข้อมูลไฟล์ (แนวนอน ความละเอียด ความคม) ถ้าปกแรกเปิดไม่ได้จะใช้รูปถัดไปเอง
 - **แก้คลาส Tailwind:** รัน `npm install` แล้ว `npm run css`

@@ -23,9 +23,13 @@
   let warning = null;              // permissionWarning จาก API
   let albumRequest = null;         // AbortController ของอัลบั้มที่กำลังโหลด
   const settings = window.SkpSettings;
+  const curation = window.SkpCuration;
   let admin = window.SkpAdmin.isIn();   // แค่เปลี่ยนสิ่งที่แสดง ไม่ใช่สิทธิ์ความปลอดภัย (ดู js/admin.js)
   let ui = settings.current(admin);     // ธีม รายการซ่อน และรายการปักหมุดที่ใช้อยู่
   let adminFilter = 'all';
+  let skipped = [];                // อัลบั้มที่ API ข้ามพร้อมเหตุผล
+  let allPhotos = [];              // รูปทั้งอัลบั้มก่อนคัด (photos คือชุดที่แสดงอยู่)
+  let photoFilter = 'all';
   const box = $('#lightbox'), lbImg = $('#lbImg');
   const liked = new Set(api.store.get('skp:liked', []));
 
@@ -42,17 +46,52 @@
     const end = a.dateEnd ? '-' + Number(a.dateEnd.split('-')[2]) : '';
     return `${d}${end} ${MONTHS[m - 1]} ${cfg.BUDDHIST_YEAR ? y + 543 : y}`;
   }
-  const countText = a => (a.photoCount == null ? (api.isDemo ? 'ตัวอย่าง' : 'กำลังนับรูป') : num(a.photoCount) + ' รูป');
+  const countText = a => {
+    if (a.status === 'error' && a.photoCount == null) return 'อ่านอัลบั้มไม่ได้';
+    if (a.photoCount == null) return api.isDemo ? 'ตัวอย่าง' : 'กำลังนับรูป';
+    return num(shownCount(a)) + ' รูป';
+  };
 
-  const imgTag = (id, w, cls, alt) =>
-    `<img src="${esc(api.image(id, w))}" data-id="${esc(id)}" data-w="${w}" alt="${esc(alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="${cls}">`;
+  /** หมวดที่ไม่รู้จักให้เป็น "ทั่วไป" เพื่อไม่ให้อัลบั้มหายจากทุกปุ่มกรอง */
+  function normalize(a) {
+    const key = CATEGORIES[a.category] ? a.category
+      : Object.keys(CATEGORIES).find(k => a.category && CATEGORIES[k].name.includes(a.category)) || 'gen';
+    const covers = (a.coverIds && a.coverIds.length ? a.coverIds : [a.coverId]).filter(Boolean);
+    return { ...a, title: a.title || 'ภาพกิจกรรม', category: key, coverIds: covers, status: a.status || (a.photoCount === 0 ? 'empty' : 'ok') };
+  }
+
+  // ───── คัดรูปในอัลบั้ม: ผลของแอดมินมาก่อนผลของ AI ─────
+  const overrides = id => ui.photos[id] || { cover: null, hidden: [], shown: [] };
+  function hiddenPhotos(id) {
+    const o = overrides(id);
+    const set = new Set([...curation.of(id).hiddenPhotoIds, ...o.hidden]);
+    o.shown.forEach(x => set.delete(x));
+    return set;
+  }
+  const shownCount = a => (admin ? a.photoCount : Math.max(0, a.photoCount - hiddenPhotos(a.id).size));
+  /** ลำดับปก: แอดมินเลือก → AI เลือก → คะแนนจากข้อมูลไฟล์ */
+  function coverChain(a) {
+    const hidden = hiddenPhotos(a.id);
+    return [...new Set([overrides(a.id).cover, curation.of(a.id).coverPhotoId, ...a.coverIds])].filter(id => id && !hidden.has(id));
+  }
+
+  const imgTag = (id, w, cls, alt, next = []) =>
+    `<img src="${esc(api.image(id, w))}" data-id="${esc(id)}" data-w="${w}" data-next="${esc(next.join(','))}" alt="${esc(alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="${cls}">`;
 
   /* รูปโหลดไม่ได้ → ลองลิงก์สำรองหนึ่งครั้ง → ถ้ายังไม่ได้
      คนทั่วไป: ซ่อนรูปนั้น   โหมดแอดมิน: แสดงป้ายเตือนตรงตำแหน่งรูป */
   document.addEventListener('error', e => {
     const img = e.target;
     if (!(img instanceof HTMLImageElement) || !img.dataset.id) return;
-    if (img.dataset.retried) { onBroken(img); return; }
+    if (img.dataset.retried) {
+      const [next, ...rest] = (img.dataset.next || '').split(',').filter(Boolean);
+      if (!next) { onBroken(img); return; }
+      img.dataset.id = next;                       // รูปปก: ลองรูปที่คะแนนรองลงมา
+      img.dataset.next = rest.join(',');
+      delete img.dataset.retried;
+      img.src = api.image(next, img.dataset.w);
+      return;
+    }
     img.dataset.retried = '1';
     img.src = api.imageBackup(img.dataset.id, img.dataset.w);
   }, true);
@@ -64,7 +103,7 @@
     const tile = img.closest('[data-photo]');
     if (tile) {
       photos[Number(tile.dataset.photo)].broken = true;
-      if (!admin) tile.hidden = true;
+      if (!admin) tile.closest('.photo').hidden = true;
       if (photos.every(p => p.broken)) $('#albumNote').textContent = 'ยังดูรูปในอัลบั้มนี้ไม่ได้ในขณะนี้ กรุณาลองใหม่ภายหลัง';
     }
     if (admin) img.insertAdjacentHTML('afterend', `<span class="absolute inset-0 grid place-items-center bg-amber-100 p-2 text-center text-xs font-medium text-amber-950">${BROKEN_TEXT}</span>`);
@@ -82,13 +121,14 @@
   const isPinned = a => ui.pinned.includes(a.id);
   const isEmpty = a => (api.isDemo ? !a.photos.length : a.photoCount === 0);
   /** อัลบั้มที่คนที่กำลังดูอยู่ควรเห็น: แอดมินเห็นทั้งหมด */
-  const visible = () => (admin ? albums : albums.filter(a => !isHidden(a) && a.photoCount !== 0));
+  const visible = () => (admin ? albums : albums.filter(a => !isHidden(a) && a.photoCount !== 0 && !(a.status === 'error' && a.photoCount == null)));
   const ADMIN_FILTERS = {
     all: ['ทั้งหมด', () => true],
     hidden: ['ที่ซ่อน', isHidden],
     empty: ['ไม่มีรูป', isEmpty],
     pinned: ['ปักหมุด', isPinned],
-    warn: ['เตือนสิทธิ์', a => a.permissionWarning]
+    warn: ['เตือนสิทธิ์', a => a.permissionWarning],
+    error: ['อ่านไม่ได้', a => a.status === 'error']
   };
   const pinnedFirst = list => {
     const rank = a => { const i = ui.pinned.indexOf(a.id); return i < 0 ? Infinity : i; };
@@ -124,25 +164,30 @@
       <button type="button" class="btn-line flex-1 !px-2" data-hide="${esc(a.id)}" aria-pressed="${isHidden(a)}">${isHidden(a) ? 'แสดง' : 'ซ่อน'}</button>
       <button type="button" class="btn-line flex-1 !px-2" data-pin="${esc(a.id)}" aria-pressed="${isPinned(a)}">${isPinned(a) ? 'เลิกปักหมุด' : 'ปักหมุด'}</button>
     </div>` : '');
+  const ADMIN_STATUS = {
+    error: 'สคริปต์อ่านโฟลเดอร์นี้ไม่ได้ในรอบล่าสุด', empty: 'ไม่มีไฟล์รูปในโฟลเดอร์', video_only: 'มีแต่วิดีโอ', forbidden_only: 'มีแต่โฟลเดอร์ห้ามเผยแพร่'
+  };
   const ratioClass = () => (ui.cardRatio === '16/9' ? 'aspect-video' : 'aspect-[4/3]');
 
   function card(a) {
     const c = catOf(a);
-    return `<article class="group relative overflow-hidden rounded-xl bg-white shadow-soft transition duration-200 focus-within:ring-2 focus-within:ring-plum hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-lg">
-      <div class="relative ${ratioClass()} ${admin && isHidden(a) ? 'opacity-40' : ''} bg-gradient-to-br from-[#EADCEB] to-[#F9E6ED]">
-        <span class="absolute inset-0 grid place-items-center text-plum/40">${icon('image', 'h-10 w-10')}</span>
-        ${a.coverId ? imgTag(a.coverId, 640, 'relative h-full w-full object-cover', '') : ''}
+    const covers = coverChain(a);
+    return `<article class="group relative overflow-hidden rounded-xl bg-white shadow-soft transition duration-200 focus-within:ring-2 focus-within:ring-brand hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-lg">
+      <div class="relative ${ratioClass()} ${admin && isHidden(a) ? 'opacity-40' : ''} bg-gradient-to-br from-[#FCE7F3] to-[#E0F2FE]">
+        <span class="absolute inset-0 grid place-items-center text-brand/40">${icon('image', 'h-10 w-10')}</span>
+        ${covers.length ? imgTag(covers[0], 640, 'relative h-full w-full object-cover', '', covers.slice(1)) : ''}
         ${ui.showStats ? `<div class="absolute left-2 top-2 z-10 flex items-center rounded-full bg-black/60 text-xs text-white">
           <span class="flex items-center gap-1 py-1.5 pl-2.5 pr-1.5" title="ยอดเข้าชม">${icon('eye')}<span class="sr-only">เข้าชม</span>${num(a.views)}</span>
           ${likeButton(a, 'flex items-center gap-1 rounded-full py-1.5 pl-1.5 pr-2.5 hover:bg-white/20')}
         </div>` : ''}
         <span class="absolute right-2 top-2 max-w-[56%] truncate rounded-full ${c.color} px-2.5 py-1.5 text-xs font-medium text-white">${esc(c.name)}</span>
-        ${isPinned(a) ? `<span class="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-plum shadow">${icon('pin', 'h-3.5 w-3.5')}อัลบั้มเด่น</span>` : ''}
+        ${isPinned(a) ? `<span class="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-brand shadow">${icon('pin', 'h-3.5 w-3.5')}อัลบั้มเด่น</span>` : ''}
         ${admin && a.permissionWarning ? '<span class="absolute inset-x-0 bottom-0 bg-amber-100 px-3 py-1.5 text-xs font-medium text-amber-950">บางโฟลเดอร์ยังไม่เปิดสิทธิ์</span>' : ''}
       </div>
       <div class="p-4">
         <h3 class="line-clamp-2 min-h-[3rem] font-semibold leading-6"><a href="#/album/${encodeURIComponent(a.id)}" class="outline-none after:absolute after:inset-0">${esc(a.title)}</a></h3>
         <p class="mt-1.5 text-sm text-stone-600">${dateText(a)} • ${countText(a)}</p>
+        ${admin && ADMIN_STATUS[a.status] ? `<p class="mt-1 text-sm font-medium text-red-700">${ADMIN_STATUS[a.status]}</p>` : ''}
         ${admin && isHidden(a) ? '<p class="mt-1 text-sm font-medium text-red-700">ซ่อนจากผู้ใช้ทั่วไป</p>' : ''}
       </div>
       ${adminControls(a)}
@@ -186,10 +231,10 @@
     page = Math.min(page, pages);
     const last = Math.min(page + extraPages, pages);
 
-    const total = list.reduce((n, a) => n + (a.photoCount || 0), 0);
+    const total = list.reduce((n, a) => n + (a.photoCount ? shownCount(a) : 0), 0);
     const cats = new Set(list.map(a => a.category)).size;
     $('#stats').innerHTML = [[list.length, 'อัลบั้ม'], [total, 'รูปภาพ'], [cats, 'หมวดหมู่']]
-      .map(([n, t]) => `<strong class="font-semibold text-plum">${num(n)}</strong> ${t}`).join('<span class="mx-3 text-stone-300">|</span>');
+      .map(([n, t]) => `<strong class="font-semibold text-brand">${num(n)}</strong> ${t}`).join('<span class="mx-3 text-stone-300">|</span>');
 
     const empty = r.name === 'liked' && !query ? 'ยังไม่มีอัลบั้มที่ถูกใจ กดรูปหัวใจบนการ์ดเพื่อเก็บไว้ที่นี่' : 'ไม่พบอัลบั้มที่ตรงกับการค้นหา ลองใช้คำที่สั้นลง';
     $('#grid').innerHTML = list.slice((page - 1) * size, last * size).map(card).join('') ||
@@ -237,21 +282,24 @@
     document.title = `${a.title} | SKP GALLERY`;
     const c = catOf(a);
     view.innerHTML = `
-      <a href="#/albums" data-back class="inline-flex items-center gap-1 py-2 font-medium text-plum hover:underline">${icon('left')} กลับไปหน้าอัลบั้ม</a>
+      <a href="#/albums" data-back class="inline-flex items-center gap-1 py-2 font-medium text-brand hover:underline">${icon('left')} กลับไปหน้าอัลบั้ม</a>
       <div class="mb-6 mt-3 flex flex-wrap items-end justify-between gap-4">
         <div class="max-w-3xl">
           <span class="inline-block rounded-full ${c.color} px-3 py-1 text-xs font-medium text-white">${esc(c.name)}</span>
-          <h1 class="mt-3 text-2xl font-bold leading-snug text-plum sm:text-3xl">${esc(a.title)}</h1>
+          <h1 class="mt-3 text-2xl font-bold leading-snug text-brand sm:text-3xl">${esc(a.title)}</h1>
           <p class="mt-1 text-stone-600">${dateText(a)} • ${countText(a)}</p>
         </div>
-        ${likeButton(a, 'flex items-center gap-2 rounded-full bg-plum px-5 py-2.5 text-white hover:bg-plum-dark')}
+        ${likeButton(a, 'flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-white hover:bg-brand-dark')}
       </div>
       ${admin ? `<div class="mb-5 max-w-sm rounded-xl bg-white shadow-soft">${adminControls(a)}</div>` : ''}
       <div id="photoBox">${photoSkeleton()}</div>`;
     countView(a);
     const request = albumRequest = new AbortController();
     let shown = false;
+    photoFilter = 'all';
     try {
+      await curation.ready;                      // ต้องรู้ว่ารูปไหนถูกซ่อนก่อนแสดง
+      if (request.signal.aborted) return;
       await api.photos(id, data => {
         if (request.signal.aborted || (shown && box.open)) return;   // ไม่สลับรูปขณะดูเต็มจอ
         shown = true;
@@ -264,14 +312,18 @@
   }
 
   function showPhotos(a, data) {
-    photos = data.photos.map(p => ({ ...p }));
+    allPhotos = data.photos.map(p => ({ ...p }));
+    const hidden = hiddenPhotos(a.id);
+    const keep = { all: () => true, shown: p => !hidden.has(p.id), hidden: p => hidden.has(p.id) }[admin ? photoFilter : 'shown'];
+    photos = allPhotos.filter(keep);
     const holder = $('#photoBox');
-    if (!photos.length) {
+    if (!photos.length && !(admin && allPhotos.length)) {
       holder.innerHTML = `<p class="py-12 text-center text-stone-600">${api.isDemo ? 'อัลบั้มตัวอย่างนี้ไม่มีรูปแนบไว้' : 'ยังไม่มีรูปในอัลบั้มนี้'}</p>`;
       return;
     }
     const pw = data.permissionWarning;
     holder.innerHTML = (admin && pw ? warnBox(`ซ่อน ${num(pw.hiddenPhotos)} รูปใน ${num(pw.blockedFolders)} โฟลเดอร์ย่อย เพราะยังไม่ได้เปิดสิทธิ์`) : '') +
+      (admin ? photoBar(hidden) : '') +
       '<p id="albumNote" class="text-stone-600"></p>' +
       (api.isDemo ? `<p class="mb-4 text-sm text-stone-600">โหมดตัวอย่างแสดง ${photos.length} รูปจากทั้งหมด</p>` : '') +
       '<div class="photo-row"></div><div id="sentinel" class="h-px"></div>';
@@ -282,13 +334,52 @@
 
   const photoSkeleton = () => `<div class="photo-row">${[1.5, 1.5, 0.67, 1.5, 1.5, 0.67, 1.5, 1.5].map(r => `<div class="photo skeleton rounded-lg" style="--r:${r}"></div>`).join('')}</div>`;
 
+  const photoBar = hidden => {
+    const n = allPhotos.filter(p => hidden.has(p.id)).length;
+    const pills = [['all', 'ทั้งหมด', allPhotos.length], ['shown', 'ที่แสดง', allPhotos.length - n], ['hidden', 'ที่ซ่อน', n]];
+    return `<div class="mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-amber-100 px-4 py-2 text-sm text-amber-950"><span class="font-medium">คัดรูป:</span>${
+      pills.map(([k, t, c]) => `<button type="button" class="pill !px-3 !py-1.5" data-photo-filter="${k}" aria-current="${k === photoFilter}">${t} ${num(c)}</button>`).join('')}</div>`;
+  };
+
+  function photoTile(a, i) {
+    const p = photos[i];
+    const ratio = p.width && p.height ? Math.min(3, Math.max(0.5, p.width / p.height)) : 1.5;
+    let tools = '', off = false;
+    if (admin) {
+      const entry = curation.of(a.id);
+      off = hiddenPhotos(a.id).has(p.id);
+      const isCover = coverChain(a)[0] === p.id;
+      const pinned = overrides(a.id).cover === p.id;
+      const why = off && !overrides(a.id).hidden.includes(p.id) ? 'AI: ' + (curation.reasonText(entry, p.id) || 'ตกเกณฑ์') : '';
+      const chip = 'rounded-full bg-white/95 px-2.5 py-1 text-xs font-medium text-brand shadow hover:bg-brand hover:text-white';
+      tools = `<span class="pointer-events-none absolute inset-x-1.5 top-1.5 flex flex-wrap gap-1 text-xs font-medium">${isCover ? '<span class="rounded-full bg-brand px-2 py-1 text-white">ปก</span>' : ''}${off ? `<span class="rounded-full bg-red-700 px-2 py-1 text-white">ซ่อน${why ? ' ' + esc(why) : ''}</span>` : ''}</span>
+        <span class="absolute inset-x-1.5 bottom-1.5 flex flex-wrap gap-1">
+          <button type="button" class="${chip}" data-photo-act="${off ? 'show' : 'hide'}" data-index="${i}">${off ? 'กู้คืน' : 'ซ่อน'}</button>
+          ${off ? '' : `<button type="button" class="${chip}" data-photo-act="cover" data-index="${i}">${pinned ? 'เลิกตั้งเป็นปก' : 'ตั้งเป็นปก'}</button>`}
+        </span>`;
+    }
+    return `<div style="--r:${ratio.toFixed(3)}" class="photo relative overflow-hidden rounded-lg bg-stone-200"><button type="button" data-photo="${i}" class="relative block h-full w-full ${off ? 'opacity-35' : ''}" aria-label="เปิดรูปที่ ${i + 1}">${imgTag(p.id, 600, 'h-full w-full object-cover transition duration-200 hover:scale-105', `${a.title} รูปที่ ${i + 1}`)}</button>${tools}</div>`;
+  }
+
+  function photoAction(button) {
+    const a = albums.find(x => x.id === route().arg);
+    const i = Number(button.dataset.index);
+    settings.setPhoto(a.id, photos[i].id, button.dataset.photoAct);
+    ui = settings.current(admin);
+    // วาดใหม่เฉพาะรูปที่แสดงอยู่ ไม่โหลดอัลบั้มซ้ำ
+    const row = $('#photoBox .photo-row');
+    const redraw = button.dataset.photoAct === 'show' ? [i] : [...row.children].map((_, n) => n);
+    redraw.forEach(n => { if (n === i || row.children[n].querySelector('.bg-brand,[data-photo-act="cover"]')) row.children[n].outerHTML = photoTile(a, n); });
+    const bar = $('[data-photo-filter]').parentElement;
+    bar.outerHTML = photoBar(hiddenPhotos(a.id));
+    const again = document.querySelector(`[data-photo-act][data-index="${i}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }
+
   function appendPhotos(a) {
     const row = $('#photoBox .photo-row');
     const from = row.children.length;
-    row.insertAdjacentHTML('beforeend', photos.slice(from, from + BATCH).map((p, i) => {
-      const ratio = p.width && p.height ? Math.min(3, Math.max(0.5, p.width / p.height)) : 1.5;
-      return `<button type="button" data-photo="${from + i}" style="--r:${ratio.toFixed(3)}" class="photo relative overflow-hidden rounded-lg bg-stone-200" aria-label="เปิดรูปที่ ${from + i + 1}">${imgTag(p.id, 600, 'h-full w-full object-cover transition duration-200 hover:scale-105', `${a.title} รูปที่ ${from + i + 1}`)}</button>`;
-    }).join(''));
+    row.insertAdjacentHTML('beforeend', photos.slice(from, from + BATCH).map((p, i) => photoTile(a, from + i)).join(''));
     if (row.children.length >= photos.length) { observer.disconnect(); return; }
     // สังเกตใหม่ เผื่อจอสูงจนตัวท้ายยังมองเห็นอยู่
     const s = $('#sentinel');
@@ -380,23 +471,23 @@
 
   // ───── หน้าอื่น ─────
   function renderCategories() {
-    $('#pageView').innerHTML = `<h1 class="mb-6 text-3xl font-bold text-plum">หมวดหมู่</h1><div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">${
+    $('#pageView').innerHTML = `<h1 class="mb-6 text-3xl font-bold text-brand">หมวดหมู่</h1><div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">${
       Object.entries(CATEGORIES).map(([k, c]) => {
         const n = albums ? visible().filter(a => a.category === k).length : null;
         return `<a href="#/category/${k}" class="flex items-center gap-4 rounded-xl bg-white p-5 shadow-soft hover:shadow-lg"><span class="grid h-12 w-12 place-items-center rounded-full ${c.color} text-white">${icon('image', 'h-6 w-6')}</span><span><span class="block font-semibold">${esc(c.name)}</span><span class="text-sm text-stone-600">${n == null ? 'กำลังโหลด' : num(n) + ' อัลบั้ม'}</span></span></a>`;
       }).join('')}</div>`;
   }
   function renderAbout() {
-    $('#pageView').innerHTML = `<div class="mx-auto max-w-2xl"><img src="${esc(cfg.LOGO)}" alt="ตราโรงเรียน" width="160" height="160" class="mb-6 h-40 w-40"><h1 class="mb-4 text-3xl font-bold text-plum">เกี่ยวกับเรา</h1><p class="leading-8">SKP GALLERY รวบรวมภาพกิจกรรมของ${esc(cfg.SCHOOL_NAME)} ให้นักเรียน ผู้ปกครอง และครู กลับมาดูและดาวน์โหลดได้จากที่เดียว</p></div>`;
+    $('#pageView').innerHTML = `<div class="mx-auto max-w-2xl"><img src="./assets/skp-emblem.png" alt="ตราโรงเรียน" decoding="async" onerror="this.remove()" width="160" height="160" class="mb-6 h-40 w-40"><h1 class="mb-4 text-3xl font-bold text-brand">เกี่ยวกับเรา</h1><p class="leading-8">SKP GALLERY รวบรวมภาพกิจกรรมของ${esc(cfg.SCHOOL_NAME)} ให้นักเรียน ผู้ปกครอง และครู กลับมาดูและดาวน์โหลดได้จากที่เดียว</p></div>`;
   }
   function renderContact() {
     const c = cfg.CONTACT;
     const rows = [
       c.address && ['ที่อยู่', esc(c.address)],
-      c.phone && ['โทรศัพท์', `<a class="text-plum underline" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a>`],
-      c.email && ['อีเมล', `<a class="text-plum underline" href="mailto:${esc(c.email)}">${esc(c.email)}</a>`]
+      c.phone && ['โทรศัพท์', `<a class="text-brand underline" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a>`],
+      c.email && ['อีเมล', `<a class="text-brand underline" href="mailto:${esc(c.email)}">${esc(c.email)}</a>`]
     ].filter(Boolean);
-    $('#pageView').innerHTML = `<div class="mx-auto max-w-2xl"><h1 class="mb-4 text-3xl font-bold text-plum">ติดต่อเรา</h1><p class="mb-5 font-medium">${esc(cfg.SCHOOL_NAME)}</p>${
+    $('#pageView').innerHTML = `<div class="mx-auto max-w-2xl"><h1 class="mb-4 text-3xl font-bold text-brand">ติดต่อเรา</h1><p class="mb-5 font-medium">${esc(cfg.SCHOOL_NAME)}</p>${
       rows.length ? `<dl class="space-y-4">${rows.map(([k, v]) => `<div><dt class="text-sm text-stone-600">${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`
         : '<p class="text-stone-600">ยังไม่ได้ใส่ข้อมูลติดต่อ</p>'}</div>`;
   }
@@ -409,7 +500,7 @@
       : w ? `พบ ${num(w.blockedFolders)} โฟลเดอร์ที่คนทั่วไปเปิดรูปไม่ได้ (ปิดทั้งอัลบั้ม ${num(w.closedAlbums)} อัลบั้ม ปิดบางส่วน ${num(w.partialAlbumIds.length)} อัลบั้ม) ให้รัน auditPermissions() เพื่อดูชื่อและลิงก์`
       : 'ไม่พบโฟลเดอร์ที่ปิดอยู่ในอัลบั้มที่ตรวจแล้ว';
     $('#pageView').innerHTML = `<div class="mx-auto max-w-2xl">
-      <h1 class="mb-4 text-3xl font-bold text-plum">คู่มือแอดมิน</h1>
+      <h1 class="mb-4 text-3xl font-bold text-brand">คู่มือแอดมิน</h1>
       ${warnBox('<strong>ก่อนเผยแพร่:</strong> โฟลเดอร์หลักและโฟลเดอร์ย่อยทั้งหมดต้องตั้งเป็น "ทุกคนที่มีลิงก์" และ "ผู้มีสิทธิ์อ่าน" มิฉะนั้นรูปจะไม่ขึ้นบนเว็บ')}
       <h2 class="mb-1 font-semibold">ผลตรวจสิทธิ์ล่าสุด</h2>
       <p class="mb-6">${status}</p>
@@ -429,14 +520,13 @@
     instagram: ['Instagram', '<rect x="4" y="4" width="16" height="16" rx="5"/><circle cx="12" cy="12" r="3.5"/><path d="M16.5 7.5h.01"/>']
   };
   function renderFrame() {
-    document.querySelectorAll('[data-logo]').forEach(i => { i.src = cfg.LOGO; });
     $('#demoNote').hidden = !api.isDemo;
-    $('#footLinks').innerHTML = Object.entries(CATEGORIES).filter(([k]) => k !== 'gen').map(([k, c]) => `<a class="py-1 hover:text-plum hover:underline" href="#/category/${k}">${esc(c.name)}</a>`).join('');
+    $('#footLinks').innerHTML = Object.entries(CATEGORIES).filter(([k]) => k !== 'gen').map(([k, c]) => `<a class="py-1 hover:text-brand hover:underline" href="#/category/${k}">${esc(c.name)}</a>`).join('');
     // ช่องทางที่ยังไม่ใส่ลิงก์จะเห็นเฉพาะในโหมดตัวอย่าง
     $('#social').innerHTML = Object.entries(SOCIAL_ICONS).map(([k, [name, path]]) => {
       const svg = `<svg class="icon h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
-      const cls = 'grid h-10 w-10 place-items-center rounded-full bg-plum/10 text-plum';
-      if (cfg.SOCIAL[k]) return `<a class="${cls} hover:bg-plum hover:text-white" href="${esc(cfg.SOCIAL[k])}" target="_blank" rel="noopener" aria-label="${name}">${svg}</a>`;
+      const cls = 'grid h-10 w-10 place-items-center rounded-full bg-brand/10 text-brand';
+      if (cfg.SOCIAL[k]) return `<a class="${cls} hover:bg-brand hover:text-white" href="${esc(cfg.SOCIAL[k])}" target="_blank" rel="noopener" aria-label="${name}">${svg}</a>`;
       return api.isDemo ? `<span class="${cls}" title="${name}: ยังไม่ได้ใส่ลิงก์">${svg}</span>` : '';
     }).join('');
   }
@@ -488,7 +578,7 @@
   $('#menuBtn').addEventListener('click', () => menu($('#nav').classList.contains('hidden')));
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-like],[data-page],[data-more],[data-photo],[data-reload],[data-retry],[data-back],[data-hide],[data-pin],[data-admin-filter],a[href^="#/album/"]');
+    const t = e.target.closest('[data-like],[data-page],[data-more],[data-photo],[data-reload],[data-retry],[data-back],[data-hide],[data-pin],[data-admin-filter],[data-photo-act],[data-photo-filter],a[href^="#/album/"]');
     if (!t) return;
     const d = t.dataset;
     if (d.like) toggleLike(d.like);
@@ -499,6 +589,8 @@
       if (again) again.focus({ preventScroll: true });
     }
     else if (d.adminFilter) setAdminFilter(d.adminFilter);
+    else if (d.photoAct) photoAction(t);
+    else if (d.photoFilter) { photoFilter = d.photoFilter; showPhotos(albums.find(x => x.id === route().arg), { photos: allPhotos, permissionWarning: null }); }
     else if (d.page) { page = Number(d.page); extraPages = 0; renderList(); $('#pills').scrollIntoView({ block: 'center' }); }
     else if ('more' in d) { extraPages++; renderList(); }
     else if (d.photo) showPhoto(Number(d.photo));
@@ -506,6 +598,11 @@
     else if ('retry' in d) render();
     else if ('back' in d) { if (lastList) { e.preventDefault(); location.hash = lastList.hash; } }
     else lastList = { hash: location.hash || '#/', y: window.scrollY };
+  });
+
+  $('#heroSearch').addEventListener('submit', e => {
+    e.preventDefault();
+    $('#listView').scrollIntoView();
   });
 
   let timer;
@@ -531,7 +628,8 @@
       await api.albums((data, info) => {
         const first = !albums;
         const old = JSON.stringify(warning);
-        albums = data.albums;
+        albums = data.albums.map(normalize);
+        skipped = data.skippedAlbums || [];
         warning = data.permissionWarning;
         cachedAt = info.cached ? info.fetchedAt : null;
         // กำลังดูอัลบั้มอยู่ไม่ต้องวาดทับ
@@ -569,6 +667,7 @@
   window.SkpAdmin.init({
     refresh: () => refreshUi(false),
     filter: setAdminFilter,
+    skipped: () => skipped,
     counts: () => Object.fromEntries(Object.entries(ADMIN_FILTERS).map(([k, [, test]]) => [k, albums ? num(albums.filter(test).length) : ''])),
     async reload() {
       const cleared = await api.clearCache();
@@ -585,4 +684,5 @@
   render();
   // ต้องรู้รายการซ่อนก่อนแสดงอัลบั้ม
   settings.load().then(() => { ui = settings.current(admin); settings.applyTheme(ui); load(); });
+  curation.ready.then(() => { if (albums && isList(route())) renderList(); });
 })();

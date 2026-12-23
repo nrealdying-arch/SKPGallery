@@ -3,8 +3,8 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: { sans: ['Prompt', 'Sarabun', 'system-ui', 'sans-serif'] },
-      colors: { plum: { DEFAULT: 'rgb(var(--plum) / <alpha-value>)', dark: 'rgb(var(--plum-dark) / <alpha-value>)' } },
-      boxShadow: { soft: '0 4px 20px rgba(74,35,70,.09)' }
+      colors: { brand: { DEFAULT: 'rgb(var(--brand) / <alpha-value>)', dark: 'rgb(var(--brand-dark) / <alpha-value>)' } },
+      boxShadow: { soft: '0 4px 20px rgba(30,58,123,.11)' }
     }
   }
 };

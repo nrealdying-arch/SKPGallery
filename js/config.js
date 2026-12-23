@@ -4,7 +4,6 @@ window.SKP_CONFIG = {
   API_URL: '',
 
   SCHOOL_NAME: 'โรงเรียนนวมินทราชินูทิศ สวนกุหลาบวิทยาลัย ปทุมธานี',
-  LOGO: './assets/logo.png',    // ตราโรงเรียน
   PAGE_SIZE: 12,                // จำนวนอัลบั้มต่อหน้า
   CACHE_MINUTES: 20,            // อายุแคชในเบราว์เซอร์ (แนะนำ 15-30 นาที)
   BUDDHIST_YEAR: false,         // true = แสดงปี พ.ศ. (2569)

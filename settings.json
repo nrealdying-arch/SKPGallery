@@ -1,9 +1,10 @@
 {
   "version": 1,
-  "accent": "#4A2346",
+  "accent": "#1E3A7B",
   "cardRatio": "4/3",
   "pageSize": 12,
   "showStats": true,
   "hidden": [],
-  "pinned": []
+  "pinned": [],
+  "photos": {}
 }

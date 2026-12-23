@@ -6,7 +6,7 @@
   const TTL = (cfg.CACHE_MINUTES || 20) * 60 * 1000;
   const TIMEOUT = 45000;           // ครั้งแรกหลังแคชหมด Apps Script อาจใช้เวลาหลายวินาที
   const MAX_STORED_ALBUMS = 8;     // localStorage มีที่ราว 5 MB จึงเก็บเฉพาะอัลบั้มล่าสุด
-  const PREFIX = 'skp:cache:';
+  const PREFIX = 'skp:cache2:';
   const memory = new Map();
 
   // localStorage อาจถูกปิดในบางเบราว์เซอร์
@@ -35,7 +35,13 @@
       recent.splice(MAX_STORED_ALBUMS).forEach(k => store.remove(PREFIX + k));
       store.set('skp:recent', recent);
     }
-    store.set(PREFIX + key, entry);
+    // พื้นที่ไม่พอ: ลบอัลบั้มที่ไม่ได้เปิดนานที่สุดแล้วลองใหม่ ถ้ายังไม่พอให้ใช้แค่ในหน่วยความจำ
+    while (!store.set(PREFIX + key, entry)) {
+      const old = store.get('skp:recent', []).filter(k => k !== key).pop();
+      if (!old) break;
+      store.remove(PREFIX + old);
+      store.set('skp:recent', store.get('skp:recent', []).filter(k => k !== old));
+    }
   }
   function dropCache() {
     memory.clear();
@@ -76,10 +82,10 @@
     isDemo: !url,
 
     async albums(onData, { force = false } = {}) {
-      if (!url) return onData({ albums: window.SKP_DEMO, permissionWarning: null }, { cached: false });
+      if (!url) return onData({ albums: window.SKP_DEMO, permissionWarning: null, skippedAlbums: [] }, { cached: false });
       return swr('albums', async () => {
         const d = await call({ action: 'albums' });
-        return { albums: d.albums, permissionWarning: d.permissionWarning || null };
+        return { albums: d.albums || [], permissionWarning: d.permissionWarning || null, skippedAlbums: d.skippedAlbums || [] };
       }, onData, force);
     },
     async photos(id, onData, signal) {

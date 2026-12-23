@@ -3,9 +3,9 @@
 @tailwind utilities;
 
 @layer base {
-  :root { --plum: 74 35 70; --plum-dark: 53 25 50; }  /* ปรับได้จากแผงแอดมิน */
+  :root { --brand: 30 58 123; --brand-dark: 22 42 89; }  /* ปรับได้จากแผงแอดมิน */
   [hidden] { display: none !important; }
-  :focus-visible { outline: 3px solid #A05C98; outline-offset: 2px; }
+  :focus-visible { outline: 3px solid #0284C7; outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   }
@@ -13,11 +13,18 @@
 @layer components {
   .icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .icon.liked { fill: currentColor; }
-  .nav-link { @apply whitespace-nowrap rounded-lg px-3 py-2.5 text-[15px] font-medium text-stone-700 hover:text-plum aria-[current=page]:font-semibold aria-[current=page]:text-plum; }
-  .pill { @apply shrink-0 whitespace-nowrap rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:border-plum hover:text-plum aria-[current=true]:border-plum aria-[current=true]:bg-plum aria-[current=true]:text-white; }
-  .page-btn { @apply grid h-10 min-w-10 place-items-center rounded-lg px-2 text-sm font-medium text-stone-700 hover:bg-plum/10 disabled:opacity-35 disabled:hover:bg-transparent aria-[current=page]:bg-plum aria-[current=page]:text-white; }
-  .btn { @apply inline-flex items-center justify-center gap-2 rounded-full bg-plum px-7 py-3 font-medium text-white hover:bg-plum-dark; }
-  .btn-line { @apply inline-flex items-center justify-center rounded-full border border-plum/40 bg-white px-4 py-2 text-sm font-medium text-plum hover:bg-plum hover:text-white; }
+  .nav-link { @apply whitespace-nowrap rounded-lg px-3 py-2.5 text-[15px] font-medium text-stone-700 hover:text-brand aria-[current=page]:font-semibold aria-[current=page]:text-brand; }
+  .pill { @apply shrink-0 whitespace-nowrap rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:border-brand hover:text-brand aria-[current=true]:border-brand aria-[current=true]:bg-brand aria-[current=true]:text-white; }
+  .page-btn { @apply grid h-10 min-w-10 place-items-center rounded-lg px-2 text-sm font-medium text-stone-700 hover:bg-brand/10 disabled:opacity-35 disabled:hover:bg-transparent aria-[current=page]:bg-brand aria-[current=page]:text-white; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-full bg-brand px-7 py-3 font-medium text-white hover:bg-brand-dark; }
+  .hero-title { text-shadow: 0 0 26px rgb(244 114 182 / .45), 0 0 46px rgb(56 189 248 / .4); }
+  /* ขอบไล่สีชมพู-ฟ้า: พื้นขาวทับชั้นใน ไล่สีที่ชั้นขอบ */
+  .hero-search {
+    @apply flex items-center rounded-full border-2 border-transparent p-1 shadow-soft;
+    background: linear-gradient(#fff, #fff) padding-box, linear-gradient(90deg, #F472B6, #38BDF8) border-box;
+  }
+  .hero-search:focus-within { box-shadow: 0 0 0 4px rgb(56 189 248 / .45), 0 0 0 7px rgb(244 114 182 / .3); }
+  .btn-line { @apply inline-flex items-center justify-center rounded-full border border-brand/40 bg-white px-4 py-2 text-sm font-medium text-brand hover:bg-brand hover:text-white; }
   .field { @apply h-11 w-full rounded-lg border border-stone-400 bg-white px-3; }
   .field-label { @apply mb-1 block text-sm font-medium; }
   .lb-btn { @apply grid h-11 w-11 shrink-0 place-items-center rounded-full text-white hover:bg-white/20 disabled:invisible; }

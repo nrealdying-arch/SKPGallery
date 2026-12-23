@@ -13,11 +13,13 @@ description: ดูแลและพัฒนาเว็บ SKP GALLERY แก
 | ไฟล์ | หน้าที่ |
 |---|---|
 | `index.html` | โครงหน้า, ไอคอน SVG, `<dialog>` ของ Lightbox |
-| `js/config.js` | ค่าที่ผู้ดูแลแก้ได้: `API_URL`, `LOGO`, `PAGE_SIZE`, `CACHE_MINUTES`, ช่องทางติดต่อ |
+| `js/config.js` | ค่าที่ผู้ดูแลแก้ได้: `API_URL`, `PAGE_SIZE`, `CACHE_MINUTES`, ช่องทางติดต่อ |
 | `js/api.js` | จุดเดียวที่เรียกเครือข่ายและจัดการแคช (`window.SkpApi`) |
 | `js/app.js` | hash route, การแสดงผล, Lightbox, หน้า `#/admin` |
 | `settings.json` | ค่าที่เผยแพร่: ธีม, `hidden`, `pinned` ทุกคนเห็นเหมือนกัน |
 | `js/settings.js` | รวมฉบับเผยแพร่กับฉบับร่างใน `localStorage` และกรองค่าที่นำเข้า |
+| `js/curation.js` | อ่าน `public/curation-manifest.json` ถ้าไม่มีให้แสดงรูปทั้งหมด |
+| `scripts/curate-photos.mjs` | คัดรูปด้วย Vision AI บนเครื่อง (คีย์อยู่ใน env เท่านั้น) |
 | `js/admin.js` | แผงแอดมิน (`<dialog id="drawer">`) และ session |
 | `js/demo-data.js` | ข้อมูลตัวอย่างเมื่อ `API_URL` ว่าง |
 | `src/input.css` -> `assets/style.css` | CSS ต้นทาง -> ไฟล์ที่หน้าเว็บใช้ |
@@ -29,9 +31,9 @@ description: ดูแลและพัฒนาเว็บ SKP GALLERY แก
 1. **Static เท่านั้น** ห้ามเพิ่ม Next.js API Routes, Server Actions, SSR, Node backend หรือ serverless function ถ้างานต้องใช้ฝั่งเซิร์ฟเวอร์ ให้ทำใน `Code.gs`
 2. **ห้ามฝัง secret หรือ token** ใน HTML, JS, config, repo หรือ URL ที่ commit ส่วน `API_URL` เปิดเผยได้
 3. **คงดีไซน์เดิม** เว้นแต่ผู้ใช้สั่งเปลี่ยน:
-   - โลโก้วงกลมตราโรงเรียน (`assets/logo.png`) คู่กับชื่อ SKP GALLERY ใน Navbar
+   - โลโก้วงกลมตราโรงเรียน (`assets/skp-emblem.png`) คู่กับชื่อ SKP GALLERY ใน Navbar ใส่ `src` ใน HTML โดยตรงพร้อม `onerror` สำรอง ห้ามให้ JS เป็นคนใส่
    - หัวข้อใหญ่ "SKP GALLERY" ใน Hero และช่องค้นหา
-   - สีม่วงพลัมเข้ม `#4A2346` (คลาส `plum`) ฟอนต์ Prompt
+   - ธีมชมพู-ฟ้าสวนกุหลาบ: คลื่นชมพู `#F472B6` ฟ้า `#7DD3FC` บนพื้นขาว สีหลักกรมท่า `#1E3A7B` (คลาส `brand`) ฟอนต์ Prompt ข้อความต้องมี contrast อย่างน้อย 4.5:1
    - การ์ดอัลบั้ม: ปก 4:3, ยอดวิว/ถูกใจซ้ายบน, ป้ายหมวดขวาบน, ชื่อไม่เกิน 2 บรรทัด, วันที่และจำนวนรูป
    - ฟิลเตอร์หมวดหมู่แบบ pill, ปุ่ม "ดูอัลบั้มเพิ่มเติม", Pagination และ Footer
    - กริด: มือถือ 1, แท็บเล็ต 2 ถึง 3, เดสก์ท็อป 4 คอลัมน์
@@ -58,7 +60,7 @@ description: ดูแลและพัฒนาเว็บ SKP GALLERY แก
 
 | คำขอ | ผลลัพธ์ |
 |---|---|
-| `?action=albums` | `{ ok, stats, categories, permissionWarning, albums[] }` |
+| `?action=albums` | `{ ok, stats, categories, permissionWarning, skippedAlbums[], albums[] }` |
 | `?action=album&id=<id>` | `{ ok, album: { photos[], permissionWarning, ... } }` |
 | `?action=clearCache` | `{ ok }` แนบ `&token=` เมื่อผู้ดูแลกรอกไว้ในแผงแอดมิน |
 | `?action=view&id=<id>` และ `?action=like&id=<id>&on=1` | `{ ok, value }` |
@@ -100,21 +102,24 @@ if (!data.ok) throw new Error(data.error || 'API error');
 - รูปในอัลบั้มแสดงเป็นชุดด้วย `IntersectionObserver`
 - พรีโหลดรูปก่อนหน้าและถัดไปเฉพาะตอนเปิด Lightbox
 - ลิงก์หลัก `https://lh3.googleusercontent.com/d/<id>=w<กว้าง>` ลิงก์สำรอง `https://drive.google.com/thumbnail?id=<id>&sz=w<กว้าง>`
+- ปกอัลบั้มใช้ `coverChain()`: แอดมิน > AI > คะแนนไฟล์จาก Apps Script
+- รูปที่ซ่อนใช้ `hiddenPhotos()`: ค่าของแอดมินมาก่อนผล AI เสมอ เหตุผลละเอียดของรูปที่ไม่เหมาะสมห้ามอยู่ในไฟล์สาธารณะ ให้ใช้ `review`
 - โหลดไม่ได้: ลองลิงก์สำรอง 1 ครั้ง แล้วซ่อนรูป โหมดแอดมินให้แสดงป้ายเตือนแทน (`onBroken()`) และ Lightbox ต้องข้ามรูปนั้น
 
 ### 5. โหมดแอดมิน
 
 - ล็อกอินเป็น client-side gate เท่านั้น สถานะอยู่ใน `sessionStorage` ห้ามให้สิทธิ์ใดๆ ที่กระทบคนอื่นจากสถานะนี้ และห้ามเขียนรหัสผ่านเป็นข้อความตรงๆ ใน repo
-- ฉบับร่างอยู่ใน `skp_hidden_albums`, `skp_pinned_albums`, `skp_theme` ใช้เฉพาะตอนล็อกอิน ผู้ใช้ทั่วไปได้ค่าจาก `settings.json` เสมอ
+- ฉบับร่างอยู่ใน `skp_hidden_albums`, `skp_pinned_albums`, `skp_photo_overrides`, `skp_theme_v2` ใช้เฉพาะตอนล็อกอิน ผู้ใช้ทั่วไปได้ค่าจาก `settings.json` เสมอ
 - รายการที่ผู้ใช้เห็นต้องผ่าน `visible()` ใน `js/app.js` รวมถึงสถิติ จำนวนในหมวด และลิงก์ตรงไปอัลบั้ม
 - เพิ่มค่าตั้งค่าใหม่ต้องเพิ่มใน `clean()` ของ `js/settings.js` ด้วย เพื่อกรองไฟล์ที่นำเข้า
-- สีหลักใช้ตัวแปร CSS `--plum` ห้ามเขียนรหัสสีตรงๆ ในคลาส
+- สีหลักใช้ตัวแปร CSS `--brand` ห้ามเขียนรหัสสีตรงๆ ในคลาส
 
 ### 6. GitHub Pages
 
 - ใช้ path แบบ `./` เสมอ ห้ามขึ้นต้นด้วย `/` เพราะเว็บอยู่ใต้ `/<repo>/`
 - ใช้ hash route (`#/album/<id>`) เพราะ Pages ไม่มี rewrite
-- push เข้า `main` แล้ว `.github/workflows/deploy.yml` จะ build และเผยแพร่เอง โดยส่งเฉพาะ `index.html`, `settings.json`, `assets/`, `js/` ถ้าเพิ่มโฟลเดอร์ที่หน้าเว็บใช้ ต้องแก้ขั้น Collect ใน workflow ด้วย
+- push เข้า `main` แล้ว `.github/workflows/deploy.yml` จะ build และเผยแพร่เอง โดยส่งเฉพาะ `index.html`, `settings.json`, `assets/`, `js/`, `public/` ถ้าเพิ่มโฟลเดอร์ที่หน้าเว็บใช้ ต้องแก้ขั้น Collect ใน workflow ด้วย
+- ไฟล์ JS และ CSS ใน `index.html` ต้องมี `?v=dev` ต่อท้าย workflow จะเปลี่ยนเป็นเลข commit กันเบราว์เซอร์ใช้ JS เก่ากับ HTML ใหม่จนเว็บพัง
 - คง `.nojekyll` และ `index.html` ไว้ที่ root
 - เพิ่มหรือเปลี่ยนคลาส Tailwind แล้วรัน `npm install` และ `npm run css` จากนั้น commit `assets/style.css`
 
@@ -159,7 +164,7 @@ grep -rniE 'AIza[0-9A-Za-z_-]{30}|(token|secret|password) *[:=] *["'"'"'][^"'"'"
 - **รูปซ้อนหลายชั้น:** อัลบั้มเกือบครึ่งไม่มีรูปอยู่ชั้นนอก ต้องไล่โฟลเดอร์ย่อยเสมอ
 - **ไฟล์ขยะ macOS:** ไฟล์ขึ้นต้นด้วย `._` นามสกุล JPG แต่ไม่ใช่รูป ต้องกรองออก
 - **ปริมาณ:** มีรูปราว 158,000 ไฟล์ ห้ามสแกนทั้งหมดใน `doGet` เพราะ Apps Script จำกัดเวลารัน 6 นาที ใช้ `refreshStats` ที่แบ่งทำเป็นรอบ
-- **โฟลเดอร์ห้ามเผยแพร่:** คง `HIDE_ALBUMS` และ `SKIP_SUBFOLDERS` ไว้ ห้ามลบโดยไม่ถามผู้ใช้
+- **โฟลเดอร์ห้ามเผยแพร่:** คง `HIDE_ALBUMS` และ `FORBIDDEN_SUBFOLDERS` ไว้ ห้ามลบโดยไม่ถามผู้ใช้
 - **การซ่อนมีผลแค่บนเว็บ:** คนที่มีลิงก์ Drive ยังเปิดโฟลเดอร์ได้
 - **ID โฟลเดอร์:** API ส่งรหัสที่แฮชแล้ว ห้ามส่ง ID หรือชื่อโฟลเดอร์ที่ถูกซ่อนออกไป
 - **ID โฟลเดอร์หลัก:** repo เป็นสาธารณะ ให้ใช้ `PUT_FOLDER_ID_HERE` ใน repo และใส่ ID จริงเฉพาะในหน้า Apps Script

@@ -4,9 +4,9 @@
    GitHub Pages ไม่มีที่เก็บข้อมูลฝั่งเซิร์ฟเวอร์ ฉบับร่างจึงมีผลกับทุกคนเมื่อ Export แล้วนำขึ้น repo */
 (function () {
   const store = window.SkpApi.store;
-  const KEYS = { hidden: 'skp_hidden_albums', pinned: 'skp_pinned_albums', theme: 'skp_theme' };
+  const KEYS = { hidden: 'skp_hidden_albums', pinned: 'skp_pinned_albums', theme: 'skp_theme_v2', photos: 'skp_photo_overrides' };
   const PUBLISHED = 'skp:published';
-  const DEFAULTS = { accent: '#4A2346', cardRatio: '4/3', pageSize: window.SKP_CONFIG.PAGE_SIZE || 12, showStats: true, hidden: [], pinned: [] };
+  const DEFAULTS = { accent: '#1E3A7B', cardRatio: '4/3', pageSize: window.SKP_CONFIG.PAGE_SIZE || 12, showStats: true, hidden: [], pinned: [], photos: {} };
 
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
   /** ตัวหนังสือบนปุ่มเป็นสีขาว สีหลักจึงต้องเข้มพอ (WCAG 4.5:1) */
@@ -18,7 +18,16 @@
   /** ไฟล์ที่นำเข้าอาจมาจากไหนก็ได้ จึงรับเฉพาะค่าที่รู้จักและรูปแบบถูกต้อง */
   function clean(raw) {
     const s = raw && typeof raw === 'object' ? raw : {};
-    const ids = v => (Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && /^[\w-]{1,40}$/.test(x)))].slice(0, 5000) : []);
+    const ids = v => (Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && /^[\w-]{1,60}$/.test(x)))].slice(0, 5000) : []);
+    // photos: { รหัสอัลบั้ม: { cover, hidden: [], shown: [] } } คือสิ่งที่แอดมินเลือกทับผลของ AI
+    const photos = {};
+    if (s.photos && typeof s.photos === 'object') {
+      ids(Object.keys(s.photos)).sort().forEach(k => {
+        const v = s.photos[k] || {};
+        const one = { cover: ids([v.cover])[0] || null, hidden: ids(v.hidden), shown: ids(v.shown) };
+        if (one.cover || one.hidden.length || one.shown.length) photos[k] = one;
+      });
+    }
     const size = Math.round(Number(s.pageSize));
     return {
       accent: /^#[0-9a-f]{6}$/i.test(s.accent) && readable(s.accent) ? s.accent.toUpperCase() : DEFAULTS.accent,
@@ -26,7 +35,8 @@
       pageSize: size >= 4 && size <= 60 ? size : DEFAULTS.pageSize,
       showStats: s.showStats !== false,
       hidden: ids(s.hidden),
-      pinned: ids(s.pinned)
+      pinned: ids(s.pinned),
+      photos
     };
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -37,13 +47,15 @@
     const theme = store.get(KEYS.theme, null);
     const hidden = store.get(KEYS.hidden, null);
     const pinned = store.get(KEYS.pinned, null);
-    return clean({ ...published, ...(theme || {}), ...(hidden ? { hidden } : {}), ...(pinned ? { pinned } : {}) });
+    const photos = store.get(KEYS.photos, null);
+    return clean({ ...published, ...(theme || {}), ...(hidden ? { hidden } : {}), ...(pinned ? { pinned } : {}), ...(photos ? { photos } : {}) });
   }
   function saveDraft(next) {
     const s = clean(next);
-    const { hidden, pinned, ...theme } = s;
+    const { hidden, pinned, photos, ...theme } = s;
     store.set(KEYS.hidden, hidden);
     store.set(KEYS.pinned, pinned);
+    store.set(KEYS.photos, photos);
     store.set(KEYS.theme, theme);
     return s;
   }
@@ -64,6 +76,17 @@
       const now = draft()[list];
       return saveDraft({ ...draft(), [list]: now.includes(id) ? now.filter(x => x !== id) : [...now, id] });
     },
+    /** action: 'hide' | 'show' | 'cover' (กดปกเดิมซ้ำ = กลับไปเลือกอัตโนมัติ) */
+    setPhoto(albumId, photoId, action) {
+      const d = draft();
+      const one = d.photos[albumId] || { cover: null, hidden: [], shown: [] };
+      const without = list => list.filter(x => x !== photoId);
+      let next;
+      if (action === 'cover') next = { ...one, cover: one.cover === photoId ? null : photoId };
+      else if (action === 'hide') next = { cover: one.cover === photoId ? null : one.cover, hidden: [...without(one.hidden), photoId], shown: without(one.shown) };
+      else next = { ...one, hidden: without(one.hidden), shown: [...without(one.shown), photoId] };
+      return saveDraft({ ...d, photos: { ...d.photos, [albumId]: next } });
+    },
     discard() { Object.values(KEYS).forEach(k => store.remove(k)); },
     isDirty: () => !same(draft(), published),
     toFile: () => JSON.stringify({ version: 1, ...draft() }, null, 2) + '\n',
@@ -72,12 +95,12 @@
       if (!raw || raw.version !== 1) throw new Error('not a settings file');
       return saveDraft(raw);
     },
-    /** ใส่สีหลักลงตัวแปร CSS ที่คลาส plum ใช้ */
+    /** ใส่สีหลักลงตัวแปร CSS ที่คลาส brand ใช้ */
     applyTheme(s) {
       const c = rgb(s.accent);
       const root = document.documentElement.style;
-      root.setProperty('--plum', c.join(' '));
-      root.setProperty('--plum-dark', c.map(v => Math.round(v * 0.72)).join(' '));
+      root.setProperty('--brand', c.join(' '));
+      root.setProperty('--brand-dark', c.map(v => Math.round(v * 0.72)).join(' '));
       document.querySelector('meta[name="theme-color"]').content = s.accent;
     }
   };
