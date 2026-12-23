@@ -29,7 +29,7 @@
   let adminFilter = 'all';
   let skipped = [];                // อัลบั้มที่ API ข้ามพร้อมเหตุผล
   let allPhotos = [];              // รูปทั้งอัลบั้มก่อนคัด (photos คือชุดที่แสดงอยู่)
-  let photoFilter = 'all';
+  let photoFilter = 'shown';
   const box = $('#lightbox'), lbImg = $('#lbImg');
   const liked = new Set(api.store.get('skp:liked', []));
 
@@ -66,10 +66,15 @@
   // ───── คัดรูปในอัลบั้ม: ผลของแอดมินมาก่อนผลของ AI ─────
   const overrides = id => ui.photos[id] || { cover: null, hidden: [], shown: [] };
   const autoHidden = new Map();     // รหัสอัลบั้ม -> รูปที่ระบบคัดออก รู้เมื่อเปิดอัลบั้มแล้ว
+  const removed = new Map();        // รหัสอัลบั้ม -> รูปที่ซ่อนไว้ใน Apps Script (เห็นเฉพาะแอดมินที่มีรหัส)
+  const removedPhotos = id => removed.get(id) || new Set();
+  /** รูปที่แอดมินลบออกจากเว็บเอง ไม่รวมที่ระบบคัดออก */
+  const isTrashed = (id, photoId) => removedPhotos(id).has(photoId) || overrides(id).hidden.includes(photoId);
   function hiddenPhotos(id) {
     const o = overrides(id);
     const set = new Set([...(autoHidden.get(id) || []), ...o.hidden]);
     o.shown.forEach(x => set.delete(x));
+    removedPhotos(id).forEach(x => set.add(x));
     return set;
   }
   /** คัดให้เหลือ 20 ถึง 50 รูป ใช้ผลจากสคริปต์ถ้ามีและยังตรงกับจำนวนรูปปัจจุบัน ไม่อย่างนั้นคัดจากคะแนนไฟล์ */
@@ -111,7 +116,7 @@
       const el = document.querySelector(`[data-card="${CSS.escape(a.id)}"]`);
       if (el) el.outerHTML = card(a);
       renderAdminBar();
-    })).catch(() => {});
+    }, undefined, a.photoRev)).catch(() => {});
   }
   /** ลำดับปก: แอดมินเลือก → AI เลือก → คะแนนจากข้อมูลไฟล์ */
   function coverChain(a) {
@@ -179,7 +184,7 @@
   const visible = () => (admin ? albums : albums.filter(a => !isHidden(a) && a.photoCount !== 0 && !(a.status === 'error' && a.photoCount == null)));
   const ADMIN_FILTERS = {
     all: ['ที่แสดง', a => !isHidden(a)],
-    hidden: ['ที่ซ่อน', isHidden],
+    hidden: ['ถังขยะเว็บ', isHidden],
     empty: ['ไม่มีรูป', isEmpty],
     pinned: ['ปักหมุด', isPinned],
     warn: ['เตือนสิทธิ์', a => a.permissionWarning || a.brokenCover],
@@ -215,8 +220,11 @@
   const likeButton = (a, cls) =>
     `<button type="button" data-like="${esc(a.id)}" aria-pressed="${liked.has(a.id)}" aria-label="ถูกใจ ${esc(a.title)}" class="${cls}">${likeInner(a)}</button>`;
 
+  const hideText = a => (isHidden(a) ? 'กู้คืน' : 'ลบออกจากเว็บ');
+  const EVERYONE = 'ซ่อนจากทุกคนแล้ว', LOCAL = 'ซ่อนเฉพาะเครื่องนี้';
+  const hideStatus = a => (a.hidden || settings.current(false).hidden.includes(a.id) ? EVERYONE : LOCAL);
   const adminControls = a => (admin ? `<div class="relative z-10 flex gap-2 border-t border-stone-200 p-3">
-      <button type="button" class="btn-line flex-1 !px-2" data-hide="${esc(a.id)}" aria-pressed="${isHidden(a)}">${isHidden(a) ? 'แสดง' : 'ซ่อน'}</button>
+      <button type="button" class="btn-line flex-1 !px-2" data-hide="${esc(a.id)}" aria-pressed="${isHidden(a)}">${hideText(a)}</button>
       <button type="button" class="btn-line flex-1 !px-2" data-pin="${esc(a.id)}" aria-pressed="${isPinned(a)}">${isPinned(a) ? 'เลิกปักหมุด' : 'ปักหมุด'}</button>
     </div>` : '');
   const ADMIN_STATUS = {
@@ -243,7 +251,7 @@
         <h3 class="min-h-[3rem] break-words font-semibold leading-6"><a href="#/album/${encodeURIComponent(a.id)}" class="outline-none after:absolute after:inset-0">${esc(a.title)}</a></h3>
         <p class="mt-1.5 text-sm text-stone-600">${dateText(a)} • ${countText(a)}</p>
         ${admin && ADMIN_STATUS[a.status] ? `<p class="mt-1 text-sm font-medium text-red-700">${ADMIN_STATUS[a.status]}${a.videoCount ? ` (${num(a.videoCount)} วิดีโอ)` : ''}</p>` : ''}
-        ${admin && isHidden(a) ? '<p class="mt-1 text-sm font-medium text-red-700">ซ่อนจากผู้ใช้ทั่วไป</p>' : ''}
+        ${admin && isHidden(a) ? `<p class="mt-2 w-fit rounded-full px-3 py-1 text-xs font-medium text-white ${hideStatus(a) === LOCAL ? 'bg-amber-800' : 'bg-red-700'}">${hideStatus(a)}</p>` : ''}
       </div>
       ${adminControls(a)}
     </article>`;
@@ -355,7 +363,7 @@
     countView(a);
     const request = albumRequest = new AbortController();
     let shown = false;
-    photoFilter = 'all';
+    photoFilter = 'shown';
     try {
       await curation.load(id, request.signal);   // ต้องรู้ผลคัดรูปก่อนแสดง
       if (request.signal.aborted) return;
@@ -363,7 +371,7 @@
         if (request.signal.aborted || (shown && box.open)) return;   // ไม่สลับรูปขณะดูเต็มจอ
         shown = true;
         showPhotos(a, data);
-      }, request.signal);
+      }, request.signal, a.photoRev);
     } catch (e) {
       if (request.signal.aborted || shown) return;                   // ผู้ใช้ไปหน้าอื่นแล้ว หรือมีรูปจากแคชแสดงอยู่
       $('#photoBox').innerHTML = '<div class="py-12 text-center"><p class="mb-5">โหลดรูปไม่ได้ในขณะนี้</p><button type="button" class="btn" data-retry>ลองใหม่</button></div>';
@@ -373,12 +381,14 @@
   function showPhotos(a, data) {
     allPhotos = data.photos.map(p => ({ ...p }));
     if (!data.keepSelection) {
-      if (!api.isDemo) a.photoCount = allPhotos.length;      // จำนวนจริงล่าสุด
-      selectPhotos(a, allPhotos);
+      removed.set(a.id, new Set(allPhotos.filter(p => p.hidden).map(p => p.id)));
+      const usable = allPhotos.filter(p => !p.hidden);
+      if (!api.isDemo) a.photoCount = usable.length;         // จำนวนจริงล่าสุด
+      selectPhotos(a, usable);
       $('#albumMeta').textContent = `${dateText(a)} • ${countText(a)}`;
     }
     const hidden = hiddenPhotos(a.id);
-    const keep = { all: () => true, shown: p => !hidden.has(p.id), hidden: p => hidden.has(p.id) }[admin ? photoFilter : 'shown'];
+    const keep = { all: () => true, shown: p => !hidden.has(p.id), trash: p => isTrashed(a.id, p.id), auto: p => hidden.has(p.id) && !isTrashed(a.id, p.id) }[admin ? photoFilter : 'shown'];
     photos = allPhotos.filter(keep);
     const holder = $('#photoBox');
     if (!photos.length && !(admin && allPhotos.length)) {
@@ -387,7 +397,7 @@
     }
     const pw = data.permissionWarning;
     holder.innerHTML = (admin && pw ? warnBox(`ซ่อน ${num(pw.hiddenPhotos)} รูปใน ${num(pw.blockedFolders)} โฟลเดอร์ย่อย เพราะยังไม่ได้เปิดสิทธิ์`) : '') +
-      (admin ? photoBar(hidden) : '') +
+      (admin ? photoBar(a, hidden) : '') +
       '<p id="albumNote" class="text-stone-600"></p>' +
       '<div class="photo-row"></div><div id="sentinel" class="h-px"></div>';
     if (observer) observer.disconnect();
@@ -397,10 +407,11 @@
 
   const photoSkeleton = () => `<div class="photo-row">${[1.5, 1.5, 0.67, 1.5, 1.5, 0.67, 1.5, 1.5].map(r => `<div class="photo skeleton rounded-lg" style="--r:${r}"></div>`).join('')}</div>`;
 
-  const photoBar = hidden => {
+  const photoBar = (a, hidden) => {
     const n = allPhotos.filter(p => hidden.has(p.id)).length;
-    const pills = [['all', 'ทั้งหมด', allPhotos.length], ['shown', 'ที่แสดง', allPhotos.length - n], ['hidden', 'ที่คัดออก', n]];
-    return `<div class="mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-amber-100 px-4 py-2 text-sm text-amber-950"><span class="font-medium">คัดรูป:</span>${
+    const trash = allPhotos.filter(p => isTrashed(a.id, p.id)).length;
+    const pills = [['shown', 'ที่แสดง', allPhotos.length - n], ['trash', 'ถังขยะเว็บ', trash], ['auto', 'ระบบคัดออก', n - trash], ['all', 'ทั้งหมด', allPhotos.length]];
+    return `<div class="mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-amber-100 px-4 py-2 text-sm text-amber-950"><span class="font-medium">รูปในอัลบั้ม:</span>${
       pills.map(([k, t, c]) => `<button type="button" class="pill !px-3 !py-1.5" data-photo-filter="${k}" aria-current="${k === photoFilter}">${t} ${num(c)}</button>`).join('')}</div>`;
   };
 
@@ -412,31 +423,53 @@
       off = hiddenPhotos(a.id).has(p.id);
       const isCover = coverChain(a)[0] === p.id;
       const pinned = overrides(a.id).cover === p.id;
-      const label = !off ? '' : overrides(a.id).hidden.includes(p.id) ? 'ซ่อนเอง' : `คัดออก: ${curation.reasonText(a.id, p.id) || 'เกินจำนวน'}`;
+      const label = !off ? '' : isTrashed(a.id, p.id) ? (removedPhotos(a.id).has(p.id) || ((settings.current(false).photos[a.id] || {}).hidden || []).includes(p.id) ? EVERYONE : LOCAL) : `คัดออก: ${curation.reasonText(a.id, p.id) || 'เกินจำนวน'}`;
       const chip = 'rounded-full bg-white/95 px-2.5 py-1 text-xs font-medium text-brand shadow hover:bg-brand hover:text-white';
       tools = `<span class="pointer-events-none absolute inset-x-1.5 top-1.5 flex flex-wrap gap-1 text-xs font-medium">${p.raw ? '<span class="rounded-full bg-slate-700 px-2 py-1 text-white">RAW</span>' : ''}${isCover ? '<span class="rounded-full bg-brand px-2 py-1 text-white">ปก</span>' : ''}${off ? `<span class="rounded-full bg-red-700 px-2 py-1 text-white">${esc(label)}</span>` : ''}</span>
         <span class="absolute inset-x-1.5 bottom-1.5 flex flex-wrap gap-1">
-          <button type="button" class="${chip}" data-photo-act="${off ? 'show' : 'hide'}" data-index="${i}">${off ? 'กู้คืน' : 'ซ่อน'}</button>
+          <button type="button" class="${chip}" data-photo-act="${off ? 'show' : 'hide'}" data-index="${i}">${off ? 'กู้คืน' : 'ลบออกจากเว็บ'}</button>
           ${off ? '' : `<button type="button" class="${chip}" data-photo-act="cover" data-index="${i}">${pinned ? 'เลิกตั้งเป็นปก' : 'ตั้งเป็นปก'}</button>`}
         </span>`;
     }
     return `<div style="--r:${ratio.toFixed(3)}" class="photo relative overflow-hidden rounded-lg bg-stone-200"><button type="button" data-photo="${i}" class="relative block h-full w-full ${off ? 'opacity-35' : ''}" aria-label="เปิดรูปที่ ${i + 1}">${imgTag(p.id, 600, 'h-full w-full object-cover transition duration-200 hover:scale-105', `${a.title} รูปที่ ${i + 1}`)}</button>${tools}</div>`;
   }
 
-  function photoAction(button) {
+  /** action: hide | show | cover   มีรหัส = ซ่อนที่ Apps Script มีผลกับทุกคน   ไม่มี = ฉบับร่างในเครื่องนี้ */
+  async function photoAction(photoId, action, confirmed) {
     const a = albums.find(x => x.id === route().arg);
-    const i = Number(button.dataset.index);
-    settings.setPhoto(a.id, photos[i].id, button.dataset.photoAct);
+    if (!a || !admin) return;
+    if (action === 'hide' && !confirmed && !await ask('ลบรูปนี้ออกจากเว็บ?', 'รูปจะหายจากอัลบั้มและหน้าดูเต็มจอ กู้คืนได้จากถังขยะเว็บ ไฟล์ต้นฉบับใน Google Drive ไม่ถูกลบ', 'photo')) return;
+    let message = '';
+    if (action === 'cover') settings.setPhoto(a.id, photoId, action);
+    else {
+      const gone = removedPhotos(a.id), hide = action === 'hide';
+      if (hide ? api.canPublish : gone.has(photoId)) {
+        try { a.photoRev = (await api.setHiddenPhotos(a.id, [photoId], hide)).photoRev; } catch (err) {
+          toast(`${hide ? 'ยังลบไม่สำเร็จ' : 'ยังกู้คืนไม่สำเร็จ'}: ${err.message}`);
+          return;
+        }
+        removed.set(a.id, new Set(hide ? [...gone, photoId] : [...gone].filter(x => x !== photoId)));
+        a.photoCount = Math.max(0, a.photoCount + (hide ? -1 : 1));
+        if (hide && overrides(a.id).cover === photoId) settings.setPhoto(a.id, photoId, 'cover');
+        if (!hide && overrides(a.id).hidden.includes(photoId)) settings.setPhoto(a.id, photoId, 'show');
+        message = hide ? 'ลบรูปออกจากเว็บสำหรับทุกคนแล้ว' : 'กู้คืนรูปให้ทุกคนแล้ว';
+      } else {
+        settings.setPhoto(a.id, photoId, action);
+        message = hide ? 'ซ่อนเฉพาะเครื่องนี้ คนอื่นยังเห็นรูปนี้ ใส่รหัสเผยแพร่ หรือ Export settings.json ขึ้น GitHub' : 'กู้คืนแล้วเฉพาะเครื่องนี้';
+      }
+      a.recovered = false;                         // ปกถูกซ่อนหมด ให้หารูปใหม่มาแทนได้อีก
+    }
     ui = settings.current(admin);
-    // วาดใหม่เฉพาะรูปที่แสดงอยู่ ไม่โหลดอัลบั้มซ้ำ
+    if (api.connected) api.keepAlbums(albums);
+    if (route().name !== 'album' || route().arg !== a.id) return;
+    // วาดใหม่โดยคงตำแหน่งและจำนวนรูปที่เลื่อนดูไว้
+    const old = $('#photoBox .photo-row'), count = old ? old.children.length : 0, y = window.scrollY;
+    showPhotos(a, { photos: allPhotos, permissionWarning: null, keepSelection: true });
     const row = $('#photoBox .photo-row');
-    const redraw = button.dataset.photoAct === 'show' ? [i] : [...row.children].map((_, n) => n);
-    redraw.forEach(n => { if (n === i || row.children[n].querySelector('.bg-brand,[data-photo-act="cover"]')) row.children[n].outerHTML = photoTile(a, n); });
-    const bar = $('[data-photo-filter]').parentElement;
-    bar.outerHTML = photoBar(hiddenPhotos(a.id));
+    while (row && row.children.length < Math.min(count, photos.length)) appendPhotos(a);
+    window.scrollTo({ top: y, behavior: 'instant' });
     $('#albumMeta').textContent = `${dateText(a)} • ${countText(a)}`;
-    const again = document.querySelector(`[data-photo-act][data-index="${i}"]`);
-    if (again) again.focus({ preventScroll: true });
+    if (message) toast(message, () => photoAction(photoId, action === 'hide' ? 'show' : 'hide', true));
   }
 
   function appendPhotos(a) {
@@ -677,19 +710,20 @@
   $('#menuBtn').addEventListener('click', () => menu($('#nav').classList.contains('hidden')));
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-like],[data-page],[data-more],[data-photo],[data-reload],[data-retry],[data-back],[data-hide],[data-pin],[data-admin-filter],[data-photo-act],[data-photo-filter],a[href^="#/album/"]');
+    const t = e.target.closest('[data-like],[data-page],[data-more],[data-photo],[data-reload],[data-retry],[data-back],[data-hide],[data-pin],[data-admin-filter],[data-photo-act],[data-photo-filter],[data-undo],a[href^="#/album/"]');
     if (!t) return;
     const d = t.dataset;
     if (d.like) toggleLike(d.like);
     else if (d.hide || d.pin) {
-      if (d.hide) { toggleHidden(d.hide, t); return; }
+      if (d.hide) { toggleHidden(d.hide); return; }
       settings.toggle('pinned', d.pin);
       refreshUi(true);
       const again = document.querySelector(`[data-pin="${CSS.escape(d.pin)}"]`);
       if (again) again.focus({ preventScroll: true });
     }
     else if (d.adminFilter) setAdminFilter(d.adminFilter);
-    else if (d.photoAct) photoAction(t);
+    else if ('undo' in d) { const f = undo; $('#toast').hidden = true; if (f) f(); }
+    else if (d.photoAct) photoAction(photos[Number(d.index)].id, d.photoAct);
     else if (d.photoFilter) { photoFilter = d.photoFilter; showPhotos(albums.find(x => x.id === route().arg), { photos: allPhotos, permissionWarning: null, keepSelection: true }); }
     else if (d.page) { page = Number(d.page); extraPages = 0; renderList(); $('#pills').scrollIntoView({ block: 'center' }); }
     else if ('more' in d) { extraPages++; renderList(); }
@@ -782,41 +816,60 @@
     if (switched) { notice(''); render(); load(); return; }
     if (admin && !was && api.canPublish) load(true);   // โหลดอัลบั้มที่ซ่อนไว้มาให้แอดมินเห็นด้วย
     if (r.name === 'album' && keep) {            // ไม่โหลดรูปใหม่ แค่เปลี่ยนปุ่ม
-      document.querySelectorAll('#pageView [data-hide]').forEach(b => { const a = albums.find(x => x.id === b.dataset.hide); if (a) { b.disabled = false; b.textContent = isHidden(a) ? 'แสดง' : 'ซ่อน'; b.setAttribute('aria-pressed', isHidden(a)); } });
+      document.querySelectorAll('#pageView [data-hide]').forEach(b => { const a = albums.find(x => x.id === b.dataset.hide); if (a) { b.disabled = false; b.textContent = hideText(a); b.setAttribute('aria-pressed', isHidden(a)); } });
       document.querySelectorAll('[data-pin]').forEach(b => { b.textContent = ui.pinned.includes(b.dataset.pin) ? 'เลิกปักหมุด' : 'ปักหมุด'; });
     } else render();
   }
-  let toastTimer;
-  function toast(text, undoId) {
-    $('#toast').innerHTML = `<span>${esc(text)}</span>${undoId ? `<button type="button" class="shrink-0 font-semibold underline" data-hide="${esc(undoId)}">เลิกทำ</button>` : ''}`;
+  let toastTimer, undo = null;
+  function toast(text, onUndo) {
+    undo = onUndo || null;
+    $('#toast').innerHTML = `<span>${esc(text)}</span>${undo ? '<button type="button" class="shrink-0 font-semibold underline" data-undo>เลิกทำ</button>' : ''}`;
     $('#toast').hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 9000);
   }
-  /** มีรหัส = บันทึกที่ Apps Script มีผลกับทุกคนทันที   ไม่มีรหัส = ฉบับร่างในเบราว์เซอร์นี้ */
-  async function toggleHidden(id, button) {
+  /** กล่องยืนยันก่อนลบ   skipKey = ให้เลือกไม่ถามซ้ำได้จนกว่าจะโหลดหน้าใหม่ */
+  const skipAsk = new Set();
+  function ask(title, text, skipKey) {
+    if (skipAsk.has(skipKey)) return Promise.resolve(true);
+    const d = $('#confirm');
+    $('#confirmTitle').textContent = title;
+    $('#confirmText').textContent = text;
+    $('#confirmSkipRow').hidden = !skipKey;
+    $('#confirmSkip').checked = false;
+    d.returnValue = '';
+    d.showModal();
+    return new Promise(done => d.addEventListener('close', () => {
+      const yes = d.returnValue === 'yes';
+      if (yes && skipKey && $('#confirmSkip').checked) skipAsk.add(skipKey);
+      done(yes);
+    }, { once: true }));
+  }
+  /** มีรหัส = บันทึกที่ Apps Script มีผลกับทุกคน   ไม่มีรหัส = ฉบับร่างในเครื่องนี้ */
+  async function toggleHidden(id, confirmed) {
     const a = albums && albums.find(x => x.id === id);
     if (!a || !admin) return;
     const hide = !isHidden(a);
-    if (api.canPublish) {
-      button.disabled = true;
-      button.textContent = 'กำลังบันทึก';
-      try {
-        if (hide || a.hidden) await api.setHidden([id], hide);
-      } catch (err) {
+    if (hide && !confirmed && !await ask(`ลบ "${a.title}" ออกจากเว็บ?`, 'อัลบั้มจะย้ายไปถังขยะเว็บและกู้คืนได้ โฟลเดอร์และรูปใน Google Drive ไม่ถูกลบ')) return;
+    const back = () => toggleHidden(id, true);
+    if (hide ? api.canPublish : a.hidden) {
+      document.querySelectorAll(`[data-hide="${CSS.escape(id)}"]`).forEach(b => { b.disabled = true; b.textContent = 'กำลังบันทึก'; });
+      try { await api.setHidden([id], hide); } catch (err) {
         refreshUi(true);
-        toast(`${hide ? 'ยังซ่อนไม่สำเร็จ' : 'ยังแสดงไม่สำเร็จ'}: ${err.message}`);
+        toast(`${hide ? 'ยังลบไม่สำเร็จ' : 'ยังกู้คืนไม่สำเร็จ'}: ${err.message}`);
         return;
       }
       if (hide) a.hidden = true; else delete a.hidden;
       api.keepAlbums(albums);
       if (!hide && ui.hidden.includes(id)) {
         settings.toggle('hidden', id);
-        toast('อัลบั้มนี้ถูกซ่อนไว้ใน settings.json ด้วย ให้ Export แล้วอัปโหลดทับใน repo ทุกคนจึงจะเห็น', id);
-      } else toast(hide ? `ซ่อน "${a.title}" จากทุกคนแล้ว` : `แสดง "${a.title}" ให้ทุกคนแล้ว`, id);
+        toast('อัลบั้มนี้ถูกซ่อนไว้ใน settings.json ด้วย ให้ Export แล้วอัปโหลดทับใน repo ทุกคนจึงจะเห็น', back);
+      } else toast(hide ? `ลบ "${a.title}" ออกจากเว็บสำหรับทุกคนแล้ว` : `กู้คืน "${a.title}" ให้ทุกคนแล้ว`, back);
     } else {
+      const wasPublic = settings.current(false).hidden.includes(id);
       settings.toggle('hidden', id);
-      toast(hide ? 'ซ่อนเฉพาะในเบราว์เซอร์นี้ คนอื่นยังเห็นอยู่ ใส่รหัสเผยแพร่ในแผงแอดมินเพื่อซ่อนจากทุกคน' : 'แสดงแล้วเฉพาะในเบราว์เซอร์นี้', id);
+      toast(hide ? 'ซ่อนเฉพาะเครื่องนี้ คนอื่นยังเห็นอยู่ ใส่รหัสเผยแพร่ หรือ Export settings.json ขึ้น GitHub'
+        : wasPublic ? 'กู้คืนเฉพาะเครื่องนี้ ให้ Export settings.json ขึ้น GitHub ทุกคนจึงจะเห็น' : 'กู้คืนแล้ว', back);
     }
     refreshUi(true);
   }
@@ -831,15 +884,20 @@
     /** ตรวจรหัส แล้วย้ายรายการซ่อนที่ค้างในเบราว์เซอร์นี้ขึ้นไปให้มีผลกับทุกคน */
     async publishHidden(key) {
       await api.saveKey(key);
-      const published = settings.current(false).hidden;
-      const mine = settings.current(true).hidden.filter(id => !published.includes(id) && albums.some(a => a.id === id));
-      if (mine.length) {
-        await api.setHidden(mine, true);
-        settings.update({ hidden: settings.current(true).hidden.filter(id => !mine.includes(id)) });
+      const local = settings.localOnly();
+      const mine = local.albums.filter(id => albums.some(a => a.id === id));
+      if (mine.length) { await api.setHidden(mine, true); settings.dropLocal(mine); }
+      let n = 0;
+      for (const [id, list] of Object.entries(local.photos)) {
+        if (!albums.some(a => a.id === id)) continue;
+        await api.setHiddenPhotos(id, list, true);
+        settings.dropLocal([], id, list);
+        n += list.length;
       }
+      ui = settings.current(admin);
       await load(true);
-      refreshUi(true);
-      return mine.length;
+      refreshUi(false);                            // วาดหน้าอัลบั้มใหม่ด้วยรายการรูปชุดแอดมิน
+      return { albums: mine.length, photos: n };
     },
     filter: setAdminFilter,
     skipped: () => skipped,

@@ -80,10 +80,12 @@
 
   function keyBox() {
     if (api.canPublish) {
-      return `<div class="mb-3 rounded-xl bg-green-100 p-3 text-sm text-green-950"><p class="font-medium">กดซ่อนแล้วมีผลกับทุกคนทันที</p>
+      return `<div class="mb-3 rounded-xl bg-green-100 p-3 text-sm text-green-950"><p class="font-medium">ลบออกจากเว็บแล้วมีผลกับทุกคน</p>
         <button type="button" class="mt-1 underline" data-do="forgetKey">ลบรหัสออกจากเบราว์เซอร์นี้</button><p id="keyMsg" role="status" class="mt-1"></p></div>`;
     }
-    return `<div class="mb-3 rounded-xl bg-amber-100 p-3 text-sm text-amber-950"><p class="font-medium">ตอนนี้กดซ่อนมีผลเฉพาะเบราว์เซอร์นี้</p>
+    const local = settings.localOnly();
+    return `<div class="mb-3 rounded-xl bg-amber-100 p-3 text-sm text-amber-950"><p class="font-medium">ซ่อนเฉพาะเครื่องนี้: ${local.albums.length} อัลบั้ม ${local.photoCount} รูป</p>
+        <p class="mt-1">คนอื่นยังเห็นอยู่ จนกว่าจะใส่รหัสด้านล่าง หรือ Export settings.json แล้วอัปโหลดขึ้น GitHub</p>
         <label class="mt-2 block"><span class="field-label">รหัสเผยแพร่ จาก createAdminKey ใน Apps Script</span><input id="adminKey" type="password" autocomplete="off" class="field"></label>
         <button type="button" class="btn-line mt-2" data-do="saveKey">ใช้รหัสนี้และซ่อนจากทุกคน</button><p id="keyMsg" role="status" class="mt-2"></p></div>`;
   }
@@ -100,7 +102,7 @@
         <h3 class="font-semibold">${dirty ? 'มีการเปลี่ยนแปลงที่ยังไม่เผยแพร่' : 'ตรงกับฉบับที่เผยแพร่แล้ว'}</h3>
         <p class="mt-1 text-sm">${dirty ? 'ตอนนี้เห็นเฉพาะคุณในเบราว์เซอร์นี้ ให้ Export แล้วอัปโหลด settings.json ทับไฟล์เดิมใน repo ทุกคนจะเห็นภายในไม่กี่นาที' : 'สิ่งที่คุณเห็นคือสิ่งที่ผู้ใช้ทั่วไปเห็น ยกเว้นอัลบั้มที่ซ่อนและป้ายเตือน'}</p>
         <div class="mt-3 flex flex-wrap gap-2">
-          <button type="button" class="btn-line" data-do="export">Export JSON</button>
+          <button type="button" class="btn-line" data-do="export">Export settings.json</button>
           <label class="btn-line cursor-pointer focus-within:ring-2 focus-within:ring-brand">Import JSON<input id="importFile" type="file" accept="application/json,.json" class="sr-only"></label>
           <a class="btn-line" href="${window.SKP_CONFIG.REPO_UPLOAD_URL}" target="_blank" rel="noopener">เปิดหน้าอัปโหลด</a>
           ${dirty ? '<button type="button" class="btn-line" data-do="discard">ทิ้งฉบับร่าง</button>' : ''}
@@ -120,9 +122,9 @@
 
       <section class="mb-7">
         <h3 class="mb-1 font-semibold">คัดกรองอัลบั้ม</h3>
-        <p class="mb-3 text-sm text-stone-600">ซ่อนหรือปักหมุดได้จากปุ่มใต้การ์ด เปิดอัลบั้มเพื่อซ่อน กู้คืน หรือเลือกรูปปก</p>
+        <p class="mb-3 text-sm text-stone-600">ลบออกจากเว็บหรือปักหมุดได้จากปุ่มใต้การ์ด เปิดอัลบั้มเพื่อลบหรือกู้คืนทีละรูป และเลือกรูปปก ไฟล์ใน Google Drive ไม่ถูกลบ</p>
         ${keyBox()}
-        <div class="flex flex-wrap gap-2">${go('all', 'ที่แสดง', c.all)}${go('hidden', 'ที่ซ่อน', c.hidden)}${go('empty', 'ไม่มีรูป', c.empty)}${go('pinned', 'ปักหมุด', c.pinned)}${go('warn', 'เตือนสิทธิ์', c.warn)}${go('error', 'อ่านไม่ได้', c.error)}</div>
+        <div class="flex flex-wrap gap-2">${go('all', 'ที่แสดง', c.all)}${go('hidden', 'ถังขยะเว็บ', c.hidden)}${go('empty', 'ไม่มีรูป', c.empty)}${go('pinned', 'ปักหมุด', c.pinned)}${go('warn', 'เตือนสิทธิ์', c.warn)}${go('error', 'อ่านไม่ได้', c.error)}</div>
         ${skippedText()}
       </section>
 
@@ -245,10 +247,10 @@
       button.disabled = true;
       $('#keyMsg').textContent = 'กำลังตรวจรหัส...';
       try {
-        const n = await app.publishHidden(key);
+        const r = await app.publishHidden(key);
         if (!drawer.open || !isIn()) return;
         render();
-        $('#keyMsg').textContent = n ? `ซ่อน ${n} อัลบั้มที่กดไว้ก่อนหน้านี้จากทุกคนแล้ว` : 'ใช้รหัสนี้แล้ว';
+        $('#keyMsg').textContent = r.albums || r.photos ? `ซ่อน ${r.albums} อัลบั้ม และ ${r.photos} รูปที่กดไว้ก่อนหน้านี้จากทุกคนแล้ว` : 'ใช้รหัสนี้แล้ว';
       } catch (e) {
         if (!drawer.open || !isIn()) return;
         render();

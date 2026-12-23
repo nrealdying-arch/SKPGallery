@@ -7,7 +7,7 @@
  *   ?action=view&id=KEY       เพิ่มยอดวิว
  *   ?action=like&id=KEY&on=1  ถูกใจ (on=0 คือยกเลิก)
  *   ?action=clearCache        ล้างแคช (เพิ่ม &token=... ถ้าตั้งรหัสไว้)
- *   POST (ต้องมีรหัสจาก createAdminKey) ซ่อน/แสดงอัลบั้มให้มีผลกับทุกคน
+ *   POST (ต้องมีรหัสจาก createAdminKey) ซ่อน/แสดงอัลบั้มและรูปให้มีผลกับทุกคน ไม่แตะไฟล์ใน Drive
  *
  * เรื่อง CORS: ContentService ไม่มีคำสั่งให้ตั้ง Access-Control-Allow-Origin เอง
  * Google เป็นผู้ใส่ให้ตอน redirect ไป script.googleusercontent.com
@@ -41,7 +41,7 @@
  */
 
 // ───────────── ตั้งค่า ─────────────
-const CODE_VERSION = 5;             // ส่งไปกับ JSON ใช้ตรวจว่า /exec รันโค้ดรุ่นนี้แล้ว
+const CODE_VERSION = 6;             // ส่งไปกับ JSON ใช้ตรวจว่า /exec รันโค้ดรุ่นนี้แล้ว
 const ROOT_FOLDER_ID = 'PUT_FOLDER_ID_HERE';
 const FOLDER_CACHE_SECONDS = 300;   // อัลบั้มใหม่ขึ้นเว็บภายใน 5 นาที
 const PHOTO_CACHE_SECONDS = 21600;  // รูปใหม่ในอัลบั้มเดิมขึ้นภายใน 6 ชม. หรือทันทีเมื่อกดล้างแคช
@@ -200,6 +200,7 @@ function doPost(e) {
       case 'albums': return json_(albumsResponse_(p.offset, p.limit, true));
       case 'album': return json_(albumResponse_(p.id, p.offset, p.limit, true));
       case 'setHidden': return json_(setHidden_(p.ids, p.on === true));
+      case 'setHiddenPhotos': return json_(setHiddenPhotos_(p.id, p.ids, p.on === true));
       default: return json_({ ok: false, error: 'Unknown action' });
     }
   } catch (err) {
@@ -211,6 +212,36 @@ function doPost(e) {
 /** รหัสอัลบั้มที่แอดมินซ่อน */
 function hiddenKeys_(raw) {
   try { return JSON.parse(raw || '[]'); } catch (err) { return []; }
+}
+
+/**
+ * รูปที่แอดมินซ่อน เก็บเป็น "เวลาแก้ล่าสุด|ท้ายรหัสรูป,ท้ายรหัสรูป" แยกค่าละอัลบั้ม
+ * ใช้ 12 ตัวท้ายของรหัส เพราะ Script Properties จำกัด 9 KB ต่อค่า
+ */
+const PHOTO_TAIL = 12, MAX_HIDDEN_PHOTOS = 650;
+function hiddenPhotos_(raw) {
+  const v = String(raw || '').split('|');
+  return { rev: v[0] || '', tails: new Set(v[1] ? v[1].split(',') : []) };
+}
+const isHiddenPhoto_ = (h, id) => h.tails.has(String(id).slice(-PHOTO_TAIL));
+
+function setHiddenPhotos_(key, ids, on) {
+  if (!findFolder_(key, true)) return { ok: false, error: 'Album not found' };
+  const wanted = (Array.isArray(ids) ? ids : []).filter(id => /^[\w-]{20,100}$/.test(id)).map(id => id.slice(-PHOTO_TAIL));
+  if (!wanted.length) return { ok: false, error: 'Photo not found' };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, error: 'Busy' };
+  try {
+    const store = PropertiesService.getScriptProperties();
+    const now = hiddenPhotos_(store.getProperty('hp:' + key)).tails;
+    wanted.forEach(t => { if (on) now.add(t); else now.delete(t); });
+    if (now.size > MAX_HIDDEN_PHOTOS) return { ok: false, error: 'Too many hidden photos' };
+    const rev = String(Date.now());
+    store.setProperty('hp:' + key, rev + '|' + [...now].join(','));
+    return { ok: true, photoRev: rev, hiddenPhotoCount: now.size };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function setHidden_(ids, on) {
@@ -275,12 +306,15 @@ function albumsResponse_(offset, limit, all) {
       if (s && s.count === 0) skipped.push(status === 'blocked' ? { id: f.key, reason: status } : { id: f.key, title: f.title, reason: status, videoCount: s.videos });
       if (status === 'blocked') { closedAlbums++; return; }   // ยังไม่เปิดสิทธิ์ทั้งอัลบั้ม ไม่ส่งชื่อออกไป
       if (warn) partial.push(f.key);
+      const hp = hiddenPhotos_(props['hp:' + f.key]);
+      const covers = s ? s.covers.filter(id => !isHiddenPhoto_(hp, id)) : [];   // ปกที่ถูกซ่อนใช้รูปคะแนนรองลงมาแทน
       albums.push(Object.assign(hidden.has(f.key) ? { hidden: true } : {}, {
         id: f.key, title: f.title, category: f.category, date: f.date, dateEnd: f.dateEnd,
         status: status,                         // ok | pending | error | empty | video_only | forbidden_only
-        photoCount: s && !(status === 'error' && !s.count) ? s.count : null,
-        coverId: s && s.covers.length ? s.covers[0] : null,
-        coverIds: s ? s.covers : [],            // ตัวสำรองเรียงตามคะแนน ใช้เมื่อปกแรกเปิดไม่ได้
+        photoCount: s && !(status === 'error' && !s.count) ? Math.max(0, s.count - hp.tails.size) : null,
+        photoRev: hp.rev,                       // เปลี่ยนเมื่อซ่อน/กู้คืนรูป เว็บจะไม่ใช้แคชเก่าของอัลบั้มนี้
+        coverId: covers[0] || null,
+        coverIds: covers,            // ตัวสำรองเรียงตามคะแนน ใช้เมื่อปกแรกเปิดไม่ได้
         views: Number(props['v:' + f.key] || 0),
         likes: Number(props['l:' + f.key] || 0),
         videoCount: s ? s.videos : 0,           // นับเฉพาะอัลบั้มที่ไม่มีรูป
@@ -324,8 +358,11 @@ function albumResponse_(key, offset, limit, all) {
     data = albumData_(listed, splitByAccess_(listed.images));
     cachePut_('album_' + key, data, data.photos.length && !listed.unreadable ? PHOTO_CACHE_SECONDS : EMPTY_CACHE_SECONDS);
   }
-  const cut = paginate_(data.photos, offset, limit, PHOTOS_PER_PAGE);
-  return { ok: true, page: cut.page, album: { id: key, title: f.title, category: f.category, date: f.date, dateEnd: f.dateEnd, photos: cut.items, permissionWarning: data.permissionWarning } };
+  const hp = hiddenPhotos_(PropertiesService.getScriptProperties().getProperty('hp:' + key));
+  const list = all ? data.photos.map(p => (isHiddenPhoto_(hp, p.id) ? Object.assign({ hidden: true }, p) : p))
+    : data.photos.filter(p => !isHiddenPhoto_(hp, p.id));
+  const cut = paginate_(list, offset, limit, PHOTOS_PER_PAGE);
+  return { ok: true, page: cut.page, album: { id: key, photoRev: hp.rev, title: f.title, category: f.category, date: f.date, dateEnd: f.dateEnd, photos: cut.items, permissionWarning: data.permissionWarning } };
 }
 
 function albumData_(listed, found) {

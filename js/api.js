@@ -6,6 +6,7 @@
   let url = '';                    // กำหนดด้วย setUrl() จาก settings.json หรือ js/config.js
   const URL_FORMAT = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]{10,}\/exec$/;
   const TTL = (cfg.CACHE_MINUTES || 20) * 60 * 1000;
+  const LIST_TTL = 2 * 60 * 1000;  // รายชื่ออัลบั้มแสดงจากแคชทันที แต่ตรวจใหม่เบื้องหลังบ่อยกว่า อัลบั้มที่เพิ่งซ่อนจึงหายเร็ว
   const TIMEOUT = 45000;           // ครั้งแรกหลังแคชหมด Apps Script อาจใช้เวลาหลายวินาที
   const MAX_STORED_ALBUMS = 8;     // localStorage มีที่ราว 5 MB จึงเก็บเฉพาะอัลบั้มล่าสุด
   const PREFIX = 'skp:cache2:';
@@ -31,7 +32,7 @@
     return { payload: entry.payload, fetchedAt: entry.fetchedAt, fresh: Date.now() - entry.fetchedAt < entry.ttl };
   }
   function writeCache(key, payload, fetchedAt = Date.now()) {
-    const entry = { url, payload, fetchedAt, ttl: TTL };
+    const entry = { url, payload, fetchedAt, ttl: key === 'albums' ? LIST_TTL : TTL };
     memory.set(key, entry);
     if (key !== 'albums') {
       const recent = store.get('skp:recent', []).filter(k => k !== key);
@@ -98,9 +99,11 @@
         'Invalid admin key': 'รหัสไม่ถูกต้อง หรือถูกเปลี่ยนไปแล้ว',
         'Admin key is not set': 'ยังไม่ได้สร้างรหัส ให้รัน createAdminKey ใน Apps Script',
         'Album not found': 'ไม่พบอัลบั้มนี้ใน Google Drive แล้ว',
+        'Photo not found': 'ไม่พบรูปนี้',
+        'Too many hidden photos': 'ซ่อนรูปในอัลบั้มนี้ครบจำนวนสูงสุดแล้ว ให้ซ่อนทั้งอัลบั้มแทน',
         Busy: 'ระบบกำลังบันทึกรายการอื่น ลองอีกครั้ง'
       };
-      throw new Error(known[e.message] || 'บันทึกไม่ได้ ตรวจอินเทอร์เน็ต และตรวจว่า Code.gs เป็นรุ่น 5 ขึ้นไป');
+      throw new Error(known[e.message] || 'บันทึกไม่ได้ ตรวจอินเทอร์เน็ต และตรวจว่า Code.gs เป็นรุ่น 6 ขึ้นไป');
     }
   }
 
@@ -132,7 +135,7 @@
       return true;
     },
     /** ลองลิงก์โดยไม่บันทึกและไม่ใช้แคช คืนสรุป หรือ throw พร้อมข้อความที่บอกวิธีแก้ */
-    CODE_VERSION: 5,                 // ต้องตรงกับ CODE_VERSION ใน Code.gs
+    CODE_VERSION: 6,                 // ต้องตรงกับ CODE_VERSION ใน Code.gs
     async test(u, signal) {
       if (!URL_FORMAT.test(u)) throw new Error('ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec (ไม่ใช่ /dev หรือลิงก์หน้าแก้ไขโค้ด)');
       const started = Date.now();
@@ -163,14 +166,18 @@
         return { albums: items, permissionWarning: d.permissionWarning || null, skippedAlbums: d.skippedAlbums || [] };
       }, onData, force);
     },
-    async photos(id, onData, signal) {
+    /** rev = photoRev จากรายชื่ออัลบั้ม ถ้าไม่ตรงกับแคช แปลว่ามีการซ่อน/กู้คืนรูป ห้ามแสดงแคชเก่า */
+    async photos(id, onData, signal, rev) {
       if (!url || fallback) {
         const a = window.SKP_DEMO.find(x => x.id === id);
         return onData({ photos: a ? a.photos : [], permissionWarning: null }, { cached: false });
       }
-      return swr('album_' + id, async () => {
+      const key = 'album_' + id + (auth().key ? ':admin' : '');   // ชุดของแอดมินมีรูปที่ซ่อนอยู่ด้วย
+      const hit = readCache(key);
+      if (hit && (hit.payload.rev || '') !== (rev || '')) { memory.delete(key); store.remove(PREFIX + key); }
+      return swr(key, async () => {
         const { first, items } = await callPaged({ action: 'album', id, ...auth() }, x => x.album.photos || [], signal);
-        return { photos: items, permissionWarning: first.album.permissionWarning || null };
+        return { photos: items, permissionWarning: first.album.permissionWarning || null, rev: first.album.photoRev || '' };
       }, onData);
     },
     setAdmin(on) { adminMode = on; },
@@ -183,6 +190,7 @@
       store.set(ADMIN_KEY, key);
     },
     /** ซ่อนหรือแสดงอัลบั้มสำหรับทุกคน */
+    setHiddenPhotos: (id, ids, on) => publish({ action: 'setHiddenPhotos', id, ids, on, ...auth() }),
     setHidden: (ids, on) => publish({ action: 'setHidden', ids, on, ...auth() }),
     /** บันทึกยอดวิว/ถูกใจที่เพิ่งเปลี่ยนลงแคช โดยไม่ต่ออายุแคช */
     keepAlbums(albums) {

@@ -85,8 +85,25 @@
       let next;
       if (action === 'cover') next = { ...one, cover: one.cover === photoId ? null : photoId };
       else if (action === 'hide') next = { cover: one.cover === photoId ? null : one.cover, hidden: [...without(one.hidden), photoId], shown: without(one.shown) };
-      else next = { ...one, hidden: without(one.hidden), shown: [...without(one.shown), photoId] };
+      else if (one.hidden.includes(photoId)) next = { ...one, hidden: without(one.hidden) };   // กู้คืนจากถังขยะ
+      else next = { ...one, shown: [...without(one.shown), photoId] };                        // แสดงรูปที่ระบบคัดออก
       return saveDraft({ ...d, photos: { ...d.photos, [albumId]: next } });
+    },
+    /** สิ่งที่ซ่อนในเบราว์เซอร์นี้แต่ยังไม่อยู่ใน settings.json ที่เผยแพร่ */
+    localOnly() {
+      const d = draft(), photos = {};
+      Object.keys(d.photos).forEach(k => {
+        const done = (published.photos[k] || { hidden: [] }).hidden;
+        const list = d.photos[k].hidden.filter(id => !done.includes(id));
+        if (list.length) photos[k] = list;
+      });
+      return { albums: d.hidden.filter(id => !published.hidden.includes(id)), photos, photoCount: Object.values(photos).reduce((n, l) => n + l.length, 0) };
+    },
+    /** เผยแพร่ผ่าน Apps Script แล้ว จึงเอาออกจากฉบับร่าง */
+    dropLocal(albumIds, albumId, photoIds = []) {
+      const d = draft(), one = d.photos[albumId];
+      const photos = one ? { ...d.photos, [albumId]: { ...one, hidden: one.hidden.filter(x => !photoIds.includes(x)) } } : d.photos;
+      return saveDraft({ ...d, hidden: d.hidden.filter(x => !albumIds.includes(x)), photos });
     },
     discard() { Object.values(KEYS).forEach(k => store.remove(k)); },
     isDirty: () => !same(draft(), published),

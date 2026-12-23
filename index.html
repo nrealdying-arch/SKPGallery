@@ -104,6 +104,14 @@
     </div>
   </footer>
 
+  <dialog id="confirm" aria-labelledby="confirmTitle" class="w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-6 text-stone-800 shadow-2xl backdrop:bg-black/40">
+    <form method="dialog">
+      <h2 id="confirmTitle" class="text-lg font-semibold text-brand"></h2>
+      <p id="confirmText" class="mt-2 text-sm text-stone-700"></p>
+      <label id="confirmSkipRow" class="mt-4 flex items-center gap-2 text-sm"><input id="confirmSkip" type="checkbox" class="h-4 w-4 accent-brand">ไม่ต้องถามอีกจนกว่าจะโหลดหน้าใหม่</label>
+      <div class="mt-5 flex justify-end gap-2"><button value="no" class="btn-line">ยกเลิก</button><button value="yes" class="btn">ลบออกจากเว็บ</button></div>
+    </form>
+  </dialog>
   <div id="toast" hidden role="status" class="fixed inset-x-4 bottom-4 z-50 mx-auto flex max-w-lg items-center justify-between gap-4 rounded-xl bg-stone-900 px-4 py-3 text-sm text-white shadow-lg"></div>
   <dialog id="lightbox" aria-label="ดูภาพ" class="m-0 h-dvh max-h-none w-screen max-w-none bg-[#0B1020] text-white">
     <div class="flex h-full flex-col">
