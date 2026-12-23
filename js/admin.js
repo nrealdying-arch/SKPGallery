@@ -210,7 +210,8 @@
       if (ctrl.signal.aborted) return;
       msg.classList.add('text-green-800');
       msg.textContent = `เชื่อมต่อได้ใน ${(r.ms / 1000).toFixed(1)} วินาที พบ ${r.albums} อัลบั้ม ${r.photos.toLocaleString('th-TH')} รูป` +
-        (r.pending ? ` ยังนับไม่เสร็จ ${r.pending} อัลบั้ม` : '') + (r.skipped ? ` ไม่มีรูป ${r.skipped} อัลบั้ม` : '');
+        (r.pending ? ` ยังนับไม่เสร็จ ${r.pending} อัลบั้ม` : '') + (r.skipped ? ` ไม่มีรูป ${r.skipped} อัลบั้ม` : '') +
+        (r.version >= api.CODE_VERSION ? ` (Code.gs รุ่น ${r.version})` : ' ลิงก์นี้ยังรัน Code.gs รุ่นเก่า อัลบั้มที่มีโฟลเดอร์ย่อยอาจหาย ให้วางโค้ดใหม่ กดบันทึก แล้ว Deploy > Manage deployments > รูปดินสอ > New version จากนั้นรัน setup');
     } catch (e) {
       if (ctrl.signal.aborted) return;
       msg.classList.add('text-red-700');

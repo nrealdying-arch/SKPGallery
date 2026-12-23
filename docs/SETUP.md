@@ -47,7 +47,15 @@
 5. **Deploy → New deployment → Web app**: Execute as = **Me**, Who has access = **Anyone**
 6. คัดลอกลิงก์ที่ลงท้ายด้วย `/exec` ไปวางในแผงแอดมินแล้วกดทดสอบ หรือใส่ `API_URL` ใน `js/config.js`
 
-แก้ `Code.gs` ภายหลัง: **Deploy → Manage deployments → Edit → New version** ลิงก์จะเป็นอันเดิม
+### อัปเดต `Code.gs` ภายหลัง (ลิงก์ `/exec` ไม่เปลี่ยน)
+
+1. วาง `Code.gs` ใหม่ทับของเดิมทั้งไฟล์ และตรวจว่า `ROOT_FOLDER_ID` เป็น ID จริง
+2. กด **Ctrl+S** ถ้าไม่บันทึก ตัวที่ Deploy จะเป็นโค้ดเก่า
+3. **Deploy → Manage deployments** → เลือกรายการเดิม → รูปดินสอ → Version: **New version** → **Deploy**
+4. เลือกฟังก์ชัน `setup` → **Run**
+5. เปิดลิงก์ `/exec?action=albums&limit=1` ต้องเห็น `"version":4` ถ้าไม่มี แปลว่ายังเป็นโค้ดเก่า
+
+อัลบั้มไหนยังขึ้นว่าไม่มีรูป ให้ใส่ชื่อใน `diagnoseAlbum` แล้วกด Run จะเห็นจำนวนรูปของทุกโฟลเดอร์ย่อยใน log
 
 ปรับได้ที่ต้นไฟล์ `Code.gs`: `SENSITIVE` (ข้อมูลอ่อนไหว ตัดทั้งอัลบั้ม โฟลเดอร์ย่อย และไฟล์), `HIDE_ALBUMS` (อัลบั้มที่ไม่ต้องการแสดง), `DRAFT_SUBFOLDERS`, `CATEGORY_RULES`
 ระบุหมวดเองได้ในชื่อโฟลเดอร์ เช่น `69-12-19 [กีฬาสี] แข่งขันกีฬาสีครู`

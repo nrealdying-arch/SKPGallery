@@ -33,13 +33,18 @@
  *   8. ใส่ลิงก์ใน js/config.js แล้ว push:  API_URL: 'https://script.google.com/macros/s/.../exec'
  *      หรือวางในแผงแอดมินของเว็บ กด "ทดสอบการเชื่อมต่อ"
  *
- * แก้โค้ดภายหลัง: Deploy > Manage deployments > Edit > New version ลิงก์จะเป็นอันเดิม
+ * แก้โค้ดภายหลัง (ลิงก์ /exec เป็นอันเดิม):
+ *   วางทับ > Ctrl+S > Deploy > Manage deployments > เลือกรายการเดิม > รูปดินสอ > Version: New version > Deploy
+ *   แล้วเลือก setup > Run   เปิดลิงก์ /exec ต้องเห็น "version" ตรงกับ CODE_VERSION ด้านล่าง
+ *   อัลบั้มไหนยังขึ้นว่าไม่มีรูป ให้รัน diagnoseAlbum แล้วดู log
  */
 
 // ───────────── ตั้งค่า ─────────────
+const CODE_VERSION = 4;             // ส่งไปกับ JSON ใช้ตรวจว่า /exec รันโค้ดรุ่นนี้แล้ว
 const ROOT_FOLDER_ID = 'PUT_FOLDER_ID_HERE';
 const FOLDER_CACHE_SECONDS = 300;   // อัลบั้มใหม่ขึ้นเว็บภายใน 5 นาที
 const PHOTO_CACHE_SECONDS = 21600;  // รูปใหม่ในอัลบั้มเดิมขึ้นภายใน 6 ชม. หรือทันทีเมื่อกดล้างแคช
+const EMPTY_CACHE_SECONDS = 300;    // ผลที่ว่างหรืออ่านไม่ครบเก็บสั้นๆ ไม่ให้อัลบั้มหายค้างหลายชั่วโมง
 const ALBUMS_PER_PAGE = 500;
 const PHOTOS_PER_PAGE = 2000;
 
@@ -110,7 +115,34 @@ const CATEGORY_RULES = [
 function setup() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('refreshStats').timeBased().everyHours(2).create();
+  clearCache();
   refreshStats();
+}
+
+/**
+ * ดูว่าแต่ละโฟลเดอร์ของอัลบั้มอ่านได้กี่ไฟล์ ผลอยู่ใน log เท่านั้น
+ * เปลี่ยนชื่ออัลบั้มที่ต้องการตรวจในบรรทัดล่างแล้วกด Run ใช้ได้ก่อน Deploy
+ */
+function diagnoseAlbum() {
+  const NAME = 'แข่งขันกีฬาสีครู';
+  const album = getFolders_().find(f => f.title.indexOf(NAME) !== -1);
+  if (!album) { console.log('ไม่พบอัลบั้ม ' + NAME); return null; }
+  const lines = [];
+  let level = [{ id: album.id, path: album.title }];
+  for (let depth = 0; depth < MAX_DEPTH && level.length; depth++) {
+    const next = [];
+    listByFolder_(level.map(x => x.id), CHILD_FILTER, IMAGE_FIELDS).forEach((r, i) => {
+      const folders = r.files.filter(f => f.mimeType === FOLDER_MIME);
+      lines.push(level[i].path + ': รูป ' + r.files.filter(f => imageKind_(f)).length + ' โฟลเดอร์ย่อย ' + folders.length + (r.error ? ' อ่านไม่ได้: ' + r.error : ''));
+      folders.forEach(f => next.push({ id: f.id, path: level[i].path + ' / ' + f.name }));
+    });
+    level = next;
+  }
+  const listed = listImages_(album.id);
+  const found = splitByAccess_(listed.images);
+  lines.push('ผลที่เว็บจะได้: ' + found.open.length + ' รูป ยังไม่เปิดสิทธิ์ ' + found.hidden + ' รูป อ่านไม่ได้ ' + listed.unreadable + ' โฟลเดอร์');
+  console.log('Code.gs รุ่น ' + CODE_VERSION + '\n' + lines.join('\n'));
+  return found.open.length;
 }
 
 /** ล้างแคชทั้งหมด โดยเปลี่ยนเลขรุ่นที่ใช้นำหน้าคีย์ (รันเองจากหน้า Apps Script ก็ได้) */
@@ -205,6 +237,7 @@ function albumsResponse_(offset, limit) {
   const cut = paginate_(albums, offset, limit, ALBUMS_PER_PAGE);
   return {
     ok: true,
+    version: CODE_VERSION,
     updatedAt: new Date().toISOString(),
     stats: {
       albumCount: albums.filter(a => a.photoCount !== 0).length,
@@ -232,7 +265,7 @@ function albumResponse_(key, offset, limit) {
   if (!data) {
     const listed = listImages_(f.id);
     data = albumData_(listed, splitByAccess_(listed.images));
-    cachePut_('album_' + key, data, PHOTO_CACHE_SECONDS);
+    cachePut_('album_' + key, data, data.photos.length && !listed.unreadable ? PHOTO_CACHE_SECONDS : EMPTY_CACHE_SECONDS);
   }
   const cut = paginate_(data.photos, offset, limit, PHOTOS_PER_PAGE);
   return { ok: true, page: cut.page, album: { id: key, title: f.title, category: f.category, date: f.date, dateEnd: f.dateEnd, photos: cut.items, permissionWarning: data.permissionWarning } };
@@ -423,7 +456,9 @@ function listByFolder_(ids, filter, fields) {
         wait = Math.max(wait, 1000 * Math.pow(2, job.tries));
         jobs.push(job);
       } else {
-        done[job.id].error = 'Drive ' + code + ': ' + text.slice(0, 200);
+        // ทางสำรอง: ถามโฟลเดอร์เดียวกันผ่านบริการ Drive ของ Apps Script
+        try { done[job.id].files = driveList_("'" + job.id + "' in parents and trashed = false" + (filter ? ' and (' + filter + ')' : ''), fields); }
+        catch (err) { done[job.id].error = 'Drive ' + code + ': ' + text.slice(0, 200); }
       }
     });
     if (wait) Utilities.sleep(wait);
@@ -538,7 +573,11 @@ function driveList_(q, fields) {
 /** ทำงานได้ครั้งละ 4.5 นาที ถ้ายังไม่ครบทุกอัลบั้มจะตั้งเวลาทำต่อเอง */
 function refreshStats() {
   const lock = LockService.getUserLock();
-  if (!lock.tryLock(1000)) return;
+  if (!lock.tryLock(1000)) {                 // รอบก่อน (อาจเป็นโค้ดรุ่นเก่า) ยังนับอยู่ ให้ลองใหม่เองแทนการหยุดเงียบๆ
+    if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'continueStats')) ScriptApp.newTrigger('continueStats').timeBased().after(5 * 60 * 1000).create();
+    console.log('มีรอบนับอื่นทำงานอยู่ จะเริ่มนับให้เองในอีก 5 นาที');
+    return;
+  }
   try {
     ScriptApp.getProjectTriggers()
       .filter(t => t.getHandlerFunction() === 'continueStats')
@@ -548,8 +587,9 @@ function refreshStats() {
     const store = PropertiesService.getScriptProperties();
     const props = store.getProperties();
     const age = f => { const s = readStat_(props, f.key); return s ? s.at : 0; };
-    // ยังไม่เคยนับมาก่อน แล้วเก่าสุด อัลบั้มที่เพิ่งนับไม่ถึง 20 ชม. ข้ามไป เพื่อไม่ให้เกินโควตา UrlFetch 20,000 ครั้งต่อวัน
-    const fresh = f => { const s = readStat_(props, f.key); return s && s.status !== 'error' && Date.now() - s.at < 20 * 3600 * 1000; };
+    // ยังไม่เคยนับมาก่อน แล้วเก่าสุด อัลบั้มที่เพิ่งนับไม่ถึง 20 ชม. ข้ามไป
+    // เพื่อไม่ให้เกินโควตา UrlFetch 20,000 ครั้งต่อวัน ส่วนที่ว่างหรืออ่านไม่ครบนับซ้ำหลัง 1 ชม.
+    const fresh = f => { const s = readStat_(props, f.key); return s && Date.now() - s.at < (s.count && !s.unreadable && s.status !== 'error' ? 20 : 1) * 3600 * 1000; };
     const queue = getFolders_().filter(f => !fresh(f)).sort((a, b) => age(a) - age(b));
     const missing = queue.filter(f => age(f) === 0).length;
 
@@ -559,7 +599,7 @@ function refreshStats() {
       try {
         const listed = listImages_(f.id);
         const found = splitByAccess_(listed.images);
-        if (found.open.length) cachePut_('album_' + f.key, albumData_(listed, found), PHOTO_CACHE_SECONDS);   // อัลบั้มใหญ่จะเปิดได้ทันที
+        if (found.open.length) cachePut_('album_' + f.key, albumData_(listed, found), listed.unreadable ? EMPTY_CACHE_SECONDS : PHOTO_CACHE_SECONDS);   // อัลบั้มใหญ่จะเปิดได้ทันที
         const none = found.open.length ? { status: 'ok' } : found.blockedFolders ? { status: 'blocked' } : listed.unreadable ? { status: 'error' } : emptyReason_(listed);
         writeStat_(store, f.key, { count: found.open.length, covers: pickCovers_(found.open), blocked: found.blockedFolders, status: none.status, unreadable: listed.unreadable, videos: none.videos });
       } catch (err) {
@@ -579,11 +619,11 @@ function refreshStats() {
 function continueStats() { refreshStats(); }
 
 function writeStat_(store, key, s) {
-  store.setProperty('s3:' + key, [s.count, s.covers.join(','), Date.now(), s.blocked, s.status, s.unreadable, s.videos || 0].join('|'));
+  store.setProperty('s4:' + key, [s.count, s.covers.join(','), Date.now(), s.blocked, s.status, s.unreadable, s.videos || 0].join('|'));
 }
 
 function readStat_(props, key) {
-  const raw = props['s3:' + key];
+  const raw = props['s4:' + key];
   if (!raw) return null;
   const v = raw.split('|');
   return { count: Number(v[0]), covers: v[1] ? v[1].split(',') : [], at: Number(v[2]), blocked: Number(v[3]), status: v[4], unreadable: Number(v[5]), videos: Number(v[6] || 0) };
@@ -598,7 +638,7 @@ let signature_ = null;
 /** แก้รายการที่ต้องตัดแล้วแคชเก่าใช้ไม่ได้ทันที */
 function configSignature_() {
   if (signature_ === null) {
-    const text = ['v3', ROOT_FOLDER_ID, TRANSCRIPT].concat(SENSITIVE, HIDE_ALBUMS, DRAFT_SUBFOLDERS).map(String).join('|');
+    const text = [CODE_VERSION, ROOT_FOLDER_ID, TRANSCRIPT].concat(SENSITIVE, HIDE_ALBUMS, DRAFT_SUBFOLDERS).map(String).join('|');
     signature_ = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text)).slice(0, 8);
   }
   return signature_;

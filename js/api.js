@@ -113,6 +113,7 @@
       return true;
     },
     /** ลองลิงก์โดยไม่บันทึกและไม่ใช้แคช คืนสรุป หรือ throw พร้อมข้อความที่บอกวิธีแก้ */
+    CODE_VERSION: 4,                 // ต้องตรงกับ CODE_VERSION ใน Code.gs
     async test(u, signal) {
       if (!URL_FORMAT.test(u)) throw new Error('ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec (ไม่ใช่ /dev หรือลิงก์หน้าแก้ไขโค้ด)');
       const started = Date.now();
@@ -129,7 +130,7 @@
       }
       const list = d.albums || [];
       return {
-        albums: list.length, pending: list.filter(a => a.photoCount == null).length,
+        version: d.version || 0, albums: list.length, pending: list.filter(a => a.photoCount == null).length,
         photos: list.reduce((n, a) => n + (a.photoCount || 0), 0), skipped: (d.skippedAlbums || []).length, ms: Date.now() - started
       };
     },
