@@ -100,6 +100,18 @@ async function apiUrl() {
   if (!m || !m[1]) fail('ยังไม่มีลิงก์ Apps Script ใส่ API_URL ใน js/config.js หรือกำหนด SKP_API_URL');
   return m[1];
 }
+/** ขอทุกหน้าของ albums หรือ album */
+async function driveAll(base, params, pick) {
+  const items = [];
+  for (let offset = 0; offset != null;) {
+    const d = await drive(base, { ...params, offset });
+    items.push(...pick(d));
+    const next = d.page ? d.page.nextOffset : null;
+    if (next != null && next <= offset) throw new Error('nextOffset ไม่ถูกต้อง');
+    offset = next;
+  }
+  return items;
+}
 async function drive(base, params) {
   const res = await fetch(base + '?' + new URLSearchParams(params), { redirect: 'follow' });
   const data = await res.json();
@@ -235,7 +247,7 @@ const base = await apiUrl();
 const settings = await readJson(join(ROOT, 'settings.json'), {});
 const cache = await readJson(CACHE, {});
 const manifest = await readJson(MANIFEST, { version: 1, albums: {} });
-const all = (await drive(base, { action: 'albums' })).albums;
+const all = await driveAll(base, { action: 'albums' }, d => d.albums);
 const ids = opt.album ? opt.album.split(',').map(x => x.trim()) : null;
 const targets = all
   .filter(a => (ids ? ids.includes(a.id) : a.photoCount !== 0 && !(settings.hidden || []).includes(a.id)))
@@ -248,9 +260,9 @@ const queue = [], albums = new Map();
 for (const a of targets) {
   if (queue.length >= MAX) break;
   try {
-    const { album } = await drive(base, { action: 'album', id: a.id });
-    albums.set(a.id, album.photos);
-    candidates(album.photos).filter(p => needs(p.id)).forEach(p => { if (queue.length < MAX) queue.push(p.id); });
+    const photos = await driveAll(base, { action: 'album', id: a.id }, d => d.album.photos);
+    albums.set(a.id, photos);
+    candidates(photos).filter(p => needs(p.id)).forEach(p => { if (queue.length < MAX) queue.push(p.id); });
   } catch (e) { console.warn(`ข้าม ${a.title}: ${e.message}`); }
 }
 

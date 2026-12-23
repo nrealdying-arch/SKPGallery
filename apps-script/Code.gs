@@ -1,8 +1,9 @@
 /**
  * SKP GALLERY - JSON API จาก Google Drive
  *
- *   ?action=albums            รายชื่ออัลบั้ม + สถิติ
- *   ?action=album&id=KEY      รูปทั้งหมดในอัลบั้ม
+ *   ?action=albums&offset=0&limit=500        รายชื่ออัลบั้ม + สถิติ
+ *   ?action=album&id=KEY&offset=0&limit=2000 รูปในอัลบั้ม
+ *     ทั้งสองแบบแบ่งหน้าได้ ถ้ายังไม่หมดจะมี nextOffset ให้ขอหน้าถัดไป
  *   ?action=view&id=KEY       เพิ่มยอดวิว
  *   ?action=like&id=KEY&on=1  ถูกใจ (on=0 คือยกเลิก)
  *   ?action=clearCache        ล้างแคช (เพิ่ม &token=... ถ้าตั้งรหัสไว้)
@@ -11,26 +12,55 @@
  * Google เป็นผู้ใส่ให้ตอน redirect ไป script.googleusercontent.com
  * หน้าเว็บจึงต้องเรียกแบบ GET ธรรมดา และ Web App ต้องตั้ง Who has access = Anyone
  *
+ * ความเป็นส่วนตัว
+ *   - อ่านเฉพาะโฟลเดอร์ใต้ ROOT_FOLDER_ID ไม่ตามทางลัด (shortcut) ออกไปนอกโฟลเดอร์
+ *   - สิทธิ์ที่ขอเป็นแบบอ่านอย่างเดียว และติดต่อเฉพาะเซิร์ฟเวอร์ของ Google ไม่ส่งภาพไปบริการอื่น
+ *   - อัลบั้มและโฟลเดอร์ที่เข้าเงื่อนไข SENSITIVE ถูกตัดที่นี่ ไม่มีชื่อ รหัส หรือลิงก์รูปออกไปกับ JSON
+ *     ตรวจได้ด้วยการรัน checkPrivacy()
+ *   - การตัดนี้มีผลกับเว็บเท่านั้น คนที่มีลิงก์ Drive ยังเปิดโฟลเดอร์ได้ ของที่ห้ามเผยแพร่ต้องย้ายออกจากโฟลเดอร์ที่แชร์
+ *
  * ครั้งแรก: เลือกฟังก์ชัน setup แล้วกด Run หนึ่งครั้ง
  */
 
 // ───────────── ตั้งค่า ─────────────
 const ROOT_FOLDER_ID = 'PUT_FOLDER_ID_HERE';
 const FOLDER_CACHE_SECONDS = 300;   // อัลบั้มใหม่ขึ้นเว็บภายใน 5 นาที
-const PHOTO_CACHE_SECONDS = 3600;   // รูปใหม่ในอัลบั้มเดิมขึ้นภายใน 1 ชม.
+const PHOTO_CACHE_SECONDS = 21600;  // รูปใหม่ในอัลบั้มเดิมขึ้นภายใน 6 ชม. หรือทันทีเมื่อกดล้างแคช
+const ALBUMS_PER_PAGE = 500;
+const PHOTOS_PER_PAGE = 2000;
 
-// อัลบั้มที่ชื่อตรงกับรายการนี้จะไม่ขึ้นเว็บ (ลบบรรทัดที่ต้องการให้แสดงได้)
+/**
+ * ข้อมูลอ่อนไหว: ใช้กับชื่ออัลบั้ม โฟลเดอร์ย่อยทุกชั้น และชื่อไฟล์
+ * เทียบหลังตัดช่องว่าง จุด ขีด และอักขระล่องหนออกแล้ว "ใบ ปพ." กับ "ใบปพ" จึงตรงเหมือนกัน
+ * ข้อควรระวัง: อย่าใส่คำว่า "สำเนา" เดี่ยวๆ เพราะ Drive เติม "สำเนาของ" หน้าไฟล์ที่ก็อปเอง
+ *              และอย่าใส่ "ลับ" เพราะตรงกับ "กลับบ้าน"
+ */
+const SENSITIVE = [
+  /ศพ|อภิธรรม|ฌาปนกิจ|ไว้อาลัย|วันสุดท้ายอ(?!บ)/,                     // งานศพ
+  /งานแต่ง(?!ตัว|หน้า)|งานสมรส|มงคลสมรส/,                           // งานส่วนตัว
+  /ตรวจสุขภาพ|วัคซีน|ใบรับรองแพทย์|เวชระเบียน|ตรวจปัสสาวะ/,          // สุขภาพ
+  /บัตรประชาชน|บัตรปชช|ทะเบียนบ้าน|สูติบัตร|พาสปอร์ต|passport|idcard/i,
+  /สำเนา(บัตร|ทะเบียน|เอกสาร|ใบ)|เอกสารส่วนตัว|เอกสารสำคัญ|ข้อมูลส่วน(ตัว|บุคคล)/,
+  /ความลับ|ห้ามเผยแพร่|ไม่เผยแพร่|ไม่พร้อมเผยแพร่|confidential/i,
+  /ผลการเรียน|ใบเกรด|เกรดเฉลี่ย|transcript|ทัณฑ์บน/i
+];
+// ใบ ปพ. ต้องเทียบกับชื่อเดิม เพราะ "ปพ" อยู่ในคำปกติอย่าง "รูปพิธี" ด้วย
+const TRANSCRIPT = /ใบ\s*ป\.?\s?พ|(^|[^ก-๙])ป\.?พ(?![ก-ฮะ-๎])|ป\.?พ\.?\s*[\d๐-๙]/;
+function isSensitive_(name) {
+  if (TRANSCRIPT.test(String(name).normalize('NFC'))) return true;
+  const plain = String(name).normalize('NFC').replace(/[\s._\-\u200B-\u200D\uFEFF]/g, '');
+  return SENSITIVE.some(re => re.test(plain));
+}
+
+// อัลบั้มที่ไม่อ่อนไหวแต่ไม่ต้องการให้ขึ้นเว็บ เทียบกับชื่อเต็ม
 const HIDE_ALBUMS = [
-  /รูปใบปพ/,
-  /งานศพ|อภิธรรม|วันสุดท้าย อ\./,
-  /งานแต่ง/,
-  /ตรวจสุขภาพ|วัคซีน/,
   /ทดลองกล้อง|ถ่ายเล่น|\(เล่น\)|ไม่รู้/,
   /ฝ้าหอประชุมถล่ม/
 ];
+const isHiddenAlbum_ = name => isSensitive_(name) || HIDE_ALBUMS.some(re => re.test(name));
 
-// โฟลเดอร์ซ้อนที่ห้ามเผยแพร่ ไม่ดึงรูปเด็ดขาด
-const FORBIDDEN_SUBFOLDERS = [/ไม่พร้อมเผยแพร่/];
+// โฟลเดอร์ระบบในการ์ดกล้อง (Sony เก็บภาพย่อของวิดีโอไว้ใน PRIVATE) ไม่ใช่รูปกิจกรรม
+const CAMERA_SUBFOLDERS = /^(private|m4root|thmbnl|avf_info)$/i;
 // โฟลเดอร์ซ้อนที่เป็นต้นฉบับ ใช้เฉพาะเมื่ออัลบั้มไม่มีรูปที่แต่งแล้วเลย
 const DRAFT_SUBFOLDERS = [/^(raw|arw|dng|cr2|cr3|nef)$/i, /ยังไม่แต่ง/];
 // โฟลเดอร์ที่มักเป็นรูปคัดแล้ว ได้คะแนนเพิ่มตอนเลือกหน้าปก
@@ -88,13 +118,26 @@ function clearCacheResponse_(token) {
   return { ok: true };
 }
 
+/** ตรวจว่าอัลบั้มที่ต้องตัดไม่หลุดไปกับ JSON รันจากหน้า Apps Script แล้วดู log */
+function checkPrivacy() {
+  const all = driveList_("'" + ROOT_FOLDER_ID + "' in parents and trashed = false and mimeType = '" + FOLDER_MIME + "'", 'id,name');
+  const hidden = all.filter(f => isHiddenAlbum_(f.name));
+  const body = JSON.stringify(albumsResponse_());
+  const leaked = hidden.filter(f => body.indexOf(publicKey_(f.id)) !== -1 || body.indexOf(f.id) !== -1 || albumResponse_(publicKey_(f.id)).ok);
+  const rootLeaked = body.indexOf(ROOT_FOLDER_ID) !== -1;
+  console.log('อัลบั้มทั้งหมด ' + all.length + ' ตัดออก ' + hidden.length + '\n' + hidden.map(f => '- ' + f.name).join('\n'));
+  if (leaked.length || rootLeaked) console.error('พบข้อมูลหลุด: ' + leaked.map(f => f.name).join(', ') + (rootLeaked ? ' และ ID โฟลเดอร์หลัก' : ''));
+  else console.log('ผ่าน: ไม่มีอัลบั้มที่ตัดออกอยู่ใน response');
+  return !leaked.length && !rootLeaked;
+}
+
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (ROOT_FOLDER_ID === 'PUT_FOLDER_' + 'ID_HERE') return json_({ ok: false, error: 'ROOT_FOLDER_ID is not set' });
   try {
     switch (p.action || 'albums') {
-      case 'albums': return json_(albumsResponse_());
-      case 'album': return json_(albumResponse_(p.id));
+      case 'albums': return json_(albumsResponse_(p.offset, p.limit));
+      case 'album': return json_(albumResponse_(p.id, p.offset, p.limit));
       case 'view': return json_(bump_('v', p.id, 1));
       case 'like': return json_(bump_('l', p.id, p.on === '0' ? -1 : 1));
       case 'clearCache': return json_(clearCacheResponse_(p.token));
@@ -108,7 +151,15 @@ function doGet(e) {
 
 // ───────────── คำตอบของ API ─────────────
 
-function albumsResponse_() {
+/** ตัดรายการตาม offset/limit คืน { items, page } โดย page.nextOffset เป็น null เมื่อหมดแล้ว */
+function paginate_(list, offset, limit, max) {
+  const from = Math.max(0, Math.floor(Number(offset)) || 0);
+  const size = Math.min(max, Math.max(1, Math.floor(Number(limit)) || max));
+  const next = from + size;
+  return { items: list.slice(from, next), page: { total: list.length, offset: from, nextOffset: next < list.length ? next : null } };
+}
+
+function albumsResponse_(offset, limit) {
   const props = PropertiesService.getScriptProperties().getProperties();
   const albums = [], skipped = [], partial = [];
   let closedAlbums = 0, blockedFolders = 0;
@@ -137,6 +188,7 @@ function albumsResponse_() {
       skipped.push({ id: f.key, title: f.title, reason: 'error' });
     }
   });
+  const cut = paginate_(albums, offset, limit, ALBUMS_PER_PAGE);
   return {
     ok: true,
     updatedAt: new Date().toISOString(),
@@ -154,35 +206,39 @@ function albumsResponse_() {
       closedAlbums: closedAlbums,
       partialAlbumIds: partial
     } : null,
-    albums: albums
+    page: cut.page,
+    albums: cut.items
   };
 }
 
-function albumResponse_(key) {
-  const f = findFolder_(key);
+function albumResponse_(key, offset, limit) {
+  const f = findFolder_(key);                 // อัลบั้มที่ถูกตัดไม่อยู่ในรายการ จึงขอด้วยรหัสตรงๆ ก็ไม่ได้
   if (!f) return { ok: false, error: 'Album not found' };
   let data = cacheGet_('album_' + key);
   if (!data) {
     const listed = listImages_(f.id);
-    const found = splitByAccess_(listed.images);
-    const score = scorer_(found.open);
-    const photos = found.open.map(i => {
+    data = albumData_(listed, splitByAccess_(listed.images));
+    cachePut_('album_' + key, data, PHOTO_CACHE_SECONDS);
+  }
+  const cut = paginate_(data.photos, offset, limit, PHOTOS_PER_PAGE);
+  return { ok: true, page: cut.page, album: { id: key, title: f.title, category: f.category, date: f.date, dateEnd: f.dateEnd, photos: cut.items, permissionWarning: data.permissionWarning } };
+}
+
+function albumData_(listed, found) {
+  const score = scorer_(found.open);
+  return {
+    photos: found.open.map(i => {
       const m = i.imageMediaMetadata || {};
       const turned = (m.rotation || 0) % 2 === 1;
       const raw = imageKind_(i) === 'raw' ? { raw: true } : {};
       return Object.assign(raw, { id: i.id, name: i.name, width: (turned ? m.height : m.width) || null, height: (turned ? m.width : m.height) || null, q: Math.round(score(i)) });
-    });
-    data = {
-      photos: photos,
-      permissionWarning: found.blockedFolders || listed.unreadable ? {
-        message: 'บางโฟลเดอร์ในอัลบั้มนี้ยังไม่ได้เปิดสิทธิ์ให้คนทั่วไปดู',
-        blockedFolders: found.blockedFolders + listed.unreadable,
-        hiddenPhotos: found.hidden
-      } : null
-    };
-    cachePut_('album_' + key, data, PHOTO_CACHE_SECONDS);
-  }
-  return { ok: true, album: { id: key, title: f.title, category: f.category, date: f.date, dateEnd: f.dateEnd, photos: data.photos, permissionWarning: data.permissionWarning } };
+    }),
+    permissionWarning: found.blockedFolders || listed.unreadable ? {
+      message: 'บางโฟลเดอร์ในอัลบั้มนี้ยังไม่ได้เปิดสิทธิ์ให้คนทั่วไปดู',
+      blockedFolders: found.blockedFolders + listed.unreadable,
+      hiddenPhotos: found.hidden
+    } : null
+  };
 }
 
 function bump_(prefix, key, delta) {
@@ -234,21 +290,12 @@ function parseFolderName_(rawName) {
 // ───────────── Google Drive ─────────────
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
-const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
-
-/** ทางลัดใน Drive ให้ใช้ปลายทางแทน */
-function resolveShortcut_(f) {
-  if (f.mimeType !== SHORTCUT_MIME || !f.shortcutDetails) return f;
-  return Object.assign({}, f, { id: f.shortcutDetails.targetId, mimeType: f.shortcutDetails.targetMimeType });
-}
 
 function getFolders_() {
   const cached = cacheGet_('albums');
   if (cached) return cached;
-  const folders = driveList_("'" + ROOT_FOLDER_ID + "' in parents and trashed = false and (mimeType = '" + FOLDER_MIME + "' or mimeType = '" + SHORTCUT_MIME + "')", 'id,name,mimeType,shortcutDetails(targetId,targetMimeType)')
-    .map(resolveShortcut_)
-    .filter(f => f.mimeType === FOLDER_MIME)
-    .filter(f => !HIDE_ALBUMS.some(re => re.test(f.name)))
+  const folders = driveList_("'" + ROOT_FOLDER_ID + "' in parents and trashed = false and mimeType = '" + FOLDER_MIME + "'", 'id,name')
+    .filter(f => !isHiddenAlbum_(f.name))
     .map(f => Object.assign({ id: f.id, key: publicKey_(f.id) }, parseFolderName_(f.name)))
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   cachePut_('albums', folders, FOLDER_CACHE_SECONDS);
@@ -267,7 +314,7 @@ function publicKey_(id) {
 const RAW_EXT = /\.(arw|dng|cr2|cr3|nef|raf|orf|rw2)$/i;
 const WEB_EXT = /\.(jpe?g|png|webp|gif|heic|heif|bmp|tiff?)$/i;
 const WEB_MIME = /^image\/(jpeg|png|webp|gif|heic|heif|bmp|tiff)$/;
-const IMAGE_FIELDS = 'id,name,mimeType,parents,size,hasThumbnail,shortcutDetails(targetId,targetMimeType),imageMediaMetadata(width,height,rotation,exposureTime,isoSpeed)';
+const IMAGE_FIELDS = 'id,name,mimeType,parents,size,hasThumbnail,imageMediaMetadata(width,height,rotation,exposureTime,isoSpeed)';
 
 /** 'web' = แสดงได้, 'raw' = ต้นฉบับกล้องที่ Drive มีภาพพรีวิว, null = ไม่ใช่รูป */
 function imageKind_(f) {
@@ -294,14 +341,14 @@ function listImages_(albumId) {
     let level = start;
     for (let depth = 0; depth < MAX_DEPTH && level.length; depth++) {
       const next = [];
-      listChildren_(level, out).forEach(child => {
-        const f = resolveShortcut_(child);
-        const parent = (child.parents || []).find(p => p in path);
+      listChildren_(level, out).forEach(f => {
+        const parent = (f.parents || []).find(p => p in path);
         const base = parent ? path[parent] : '';
         if (f.mimeType === FOLDER_MIME) {
-          if (f.id in path) return;             // กันวนซ้ำจากทางลัด
+          if (f.id in path) return;
           const name = f.name.trim();
-          if (FORBIDDEN_SUBFOLDERS.some(re => re.test(name))) { out.forbidden++; return; }
+          if (CAMERA_SUBFOLDERS.test(name)) return;
+          if (isSensitive_(name)) { out.forbidden++; return; }
           path[f.id] = base + f.name + '/';
           if (collectDrafts && DRAFT_SUBFOLDERS.some(re => re.test(name))) drafts.push(f.id);
           else next.push(f.id);
@@ -309,6 +356,7 @@ function listImages_(albumId) {
         }
         const kind = imageKind_(f);
         if (!kind) return;
+        if (isSensitive_(f.name)) { out.forbidden++; return; }
         f.sortKey = base + f.name;
         f.folder = parent || albumId;
         out[kind].push(f);
@@ -326,7 +374,7 @@ function listImages_(albumId) {
 
 /** อ่านครั้งละ 30 โฟลเดอร์ ถ้าชุดไหนพังให้อ่านทีละโฟลเดอร์ เพื่อให้เสียเฉพาะโฟลเดอร์ที่มีปัญหา */
 function listChildren_(ids, out) {
-  const query = list => '(' + list.map(id => "'" + id + "' in parents").join(' or ') + ") and trashed = false and (mimeType contains 'image/' or mimeType = '" + FOLDER_MIME + "' or mimeType = '" + SHORTCUT_MIME + "' or mimeType = 'application/octet-stream')";
+  const query = list => '(' + list.map(id => "'" + id + "' in parents").join(' or ') + ") and trashed = false and (mimeType contains 'image/' or mimeType = '" + FOLDER_MIME + "' or mimeType = 'application/octet-stream')";
   let files = [];
   for (let i = 0; i < ids.length; i += 30) {
     const part = ids.slice(i, i + 30);
@@ -461,6 +509,7 @@ function refreshStats() {
       try {
         const listed = listImages_(f.id);
         const found = splitByAccess_(listed.images);
+        if (found.open.length) cachePut_('album_' + f.key, albumData_(listed, found), PHOTO_CACHE_SECONDS);   // อัลบั้มใหญ่จะเปิดได้ทันที
         const none = found.open.length ? { status: 'ok' } : found.blockedFolders ? { status: 'blocked' } : listed.unreadable ? { status: 'error' } : emptyReason_(listed);
         writeStat_(store, f.key, { count: found.open.length, covers: pickCovers_(found.open), blocked: found.blockedFolders, status: none.status, unreadable: listed.unreadable, videos: none.videos });
       } catch (err) {
@@ -495,9 +544,18 @@ function readStat_(props, key) {
 // คีย์: albums, album_<id>   ส่วนสถิติ (จำนวนรูป ปก วิว ถูกใจ) เก็บใน Script Properties
 // เพราะแคชอยู่ได้นานสุด 6 ชม. และอาจหายก่อนกำหนด
 let cacheVersion_ = null;
+let signature_ = null;
+/** แก้รายการที่ต้องตัดแล้วแคชเก่าใช้ไม่ได้ทันที */
+function configSignature_() {
+  if (signature_ === null) {
+    const text = [ROOT_FOLDER_ID, TRANSCRIPT].concat(SENSITIVE, HIDE_ALBUMS, DRAFT_SUBFOLDERS).map(String).join('|');
+    signature_ = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text)).slice(0, 8);
+  }
+  return signature_;
+}
 function cacheKey_(name) {
   if (cacheVersion_ === null) cacheVersion_ = PropertiesService.getScriptProperties().getProperty('cacheVersion') || '0';
-  return cacheVersion_ + ':' + name;
+  return cacheVersion_ + ':' + configSignature_() + ':' + name;
 }
 
 function cachePut_(name, value, seconds) {

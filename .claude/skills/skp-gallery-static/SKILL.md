@@ -61,10 +61,12 @@ description: ดูแลและพัฒนาเว็บ SKP GALLERY แก
 
 | คำขอ | ผลลัพธ์ |
 |---|---|
-| `?action=albums` | `{ ok, stats, categories, permissionWarning, skippedAlbums[], albums[] }` |
-| `?action=album&id=<id>` | `{ ok, album: { photos[], permissionWarning, ... } }` |
+| `?action=albums` | `{ ok, stats, categories, permissionWarning, skippedAlbums[], page, albums[] }` |
+| `?action=album&id=<id>` | `{ ok, page, album: { photos[], permissionWarning, ... } }` |
 | `?action=clearCache` | `{ ok }` แนบ `&token=` เมื่อผู้ดูแลกรอกไว้ในแผงแอดมิน |
 | `?action=view&id=<id>` และ `?action=like&id=<id>&on=1` | `{ ok, value }` |
+
+รายการยาวแบ่งหน้าด้วย `offset`/`limit` ใช้ `callPaged()` ซึ่งขอต่อจน `page.nextOffset` เป็น `null`
 
 ```js
 const res = await fetch(url + '?' + new URLSearchParams(params), {
@@ -167,7 +169,8 @@ grep -rniE 'AIza[0-9A-Za-z_-]{30}|(token|secret|password) *[:=] *["'"'"'][^"'"'"
 - **รูปซ้อนหลายชั้น:** อัลบั้มเกือบครึ่งไม่มีรูปอยู่ชั้นนอก ต้องไล่โฟลเดอร์ย่อยเสมอ
 - **ไฟล์ขยะ macOS:** ไฟล์ขึ้นต้นด้วย `._` นามสกุล JPG แต่ไม่ใช่รูป ต้องกรองออก
 - **ปริมาณ:** มีรูปราว 158,000 ไฟล์ ห้ามสแกนทั้งหมดใน `doGet` เพราะ Apps Script จำกัดเวลารัน 6 นาที ใช้ `refreshStats` ที่แบ่งทำเป็นรอบ
-- **โฟลเดอร์ห้ามเผยแพร่:** คง `HIDE_ALBUMS` และ `FORBIDDEN_SUBFOLDERS` ไว้ ห้ามลบโดยไม่ถามผู้ใช้
+- **ข้อมูลอ่อนไหว:** ตัดที่ `SENSITIVE`, `TRANSCRIPT` และ `HIDE_ALBUMS` ใน `Code.gs` เท่านั้น ห้ามพึ่งการซ่อนฝั่งหน้าเว็บ ห้ามลบรายการโดยไม่ถามผู้ใช้ แก้แล้วรัน `checkPrivacy()` เสมอ อย่าใส่ "สำเนา", "ลับ" หรือ "ปพ" เดี่ยวๆ เพราะตรงกับ "สำเนาของ", "กลับ", "รูปพิธี"
+- **ขอบเขตการอ่าน:** อ่านเฉพาะใต้ `ROOT_FOLDER_ID` ห้ามตาม shortcut และห้ามส่งภาพไปบริการนอก Google จาก `Code.gs`
 - **การซ่อนมีผลแค่บนเว็บ:** คนที่มีลิงก์ Drive ยังเปิดโฟลเดอร์ได้
 - **ID โฟลเดอร์:** API ส่งรหัสที่แฮชแล้ว ห้ามส่ง ID หรือชื่อโฟลเดอร์ที่ถูกซ่อนออกไป
 - **ID โฟลเดอร์หลัก:** repo เป็นสาธารณะ ให้ใช้ `PUT_FOLDER_ID_HERE` ใน repo และใส่ ID จริงเฉพาะในหน้า Apps Script

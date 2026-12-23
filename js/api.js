@@ -52,6 +52,23 @@
     store.remove(PREFIX + 'albums');
   }
 
+  /** ขอทีละหน้าจน nextOffset เป็น null รวมผลจาก pick(data) ถ้าจำนวนรวมเปลี่ยนระหว่างทางให้เริ่มใหม่หนึ่งครั้ง */
+  async function callPaged(params, pick, signal, base) {
+    for (let attempt = 0; ; attempt++) {
+      const first = await call(params, signal, base);
+      const items = pick(first).slice();
+      let next = first.page ? first.page.nextOffset : null, changed = false;
+      while (next != null) {
+        const d = await call({ ...params, offset: next }, signal, base);
+        if (!d.page || d.page.total !== first.page.total || (d.page.nextOffset != null && d.page.nextOffset <= next)) { changed = true; break; }
+        items.push(...pick(d));
+        next = d.page.nextOffset;
+      }
+      if (!changed) return { first, items };
+      if (attempt) throw new Error('Album list changed while loading');
+    }
+  }
+
   async function call(params, signal, base = url) {
     const ctrl = new AbortController();
     const abort = () => ctrl.abort();
@@ -100,7 +117,10 @@
       if (!URL_FORMAT.test(u)) throw new Error('ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec (ไม่ใช่ /dev หรือลิงก์หน้าแก้ไขโค้ด)');
       const started = Date.now();
       let d;
-      try { d = await call({ action: 'albums' }, signal, u); } catch (e) {
+      try {
+        const r = await callPaged({ action: 'albums' }, x => x.albums || [], signal, u);
+        d = { ...r.first, albums: r.items };
+      } catch (e) {
         if (signal && signal.aborted) throw e;
         if (e.name === 'AbortError') throw new Error('Apps Script ไม่ตอบภายใน 45 วินาที ให้รัน setup ใน Apps Script ก่อน แล้วลองใหม่');
         if (e.message === 'ROOT_FOLDER_ID is not set') throw new Error('ยังไม่ได้ใส่ ROOT_FOLDER_ID ใน Code.gs');
@@ -117,8 +137,8 @@
     async albums(onData, { force = false } = {}) {
       if (!url) return onData({ albums: window.SKP_DEMO, permissionWarning: null, skippedAlbums: [] }, { cached: false });
       return swr('albums', async () => {
-        const d = await call({ action: 'albums' });
-        return { albums: d.albums || [], permissionWarning: d.permissionWarning || null, skippedAlbums: d.skippedAlbums || [] };
+        const { first: d, items } = await callPaged({ action: 'albums' }, x => x.albums || []);
+        return { albums: items, permissionWarning: d.permissionWarning || null, skippedAlbums: d.skippedAlbums || [] };
       }, onData, force);
     },
     async photos(id, onData, signal) {
@@ -127,8 +147,8 @@
         return onData({ photos: a ? a.photos : [], permissionWarning: null }, { cached: false });
       }
       return swr('album_' + id, async () => {
-        const { album } = await call({ action: 'album', id }, signal);
-        return { photos: album.photos, permissionWarning: album.permissionWarning || null };
+        const { first, items } = await callPaged({ action: 'album', id }, x => x.album.photos || [], signal);
+        return { photos: items, permissionWarning: first.album.permissionWarning || null };
       }, onData);
     },
     /** บันทึกยอดวิว/ถูกใจที่เพิ่งเปลี่ยนลงแคช โดยไม่ต่ออายุแคช */

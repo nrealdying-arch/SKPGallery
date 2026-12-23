@@ -42,3 +42,25 @@ jobs:
           path: _site
       - id: deployment
         uses: actions/deploy-pages@v5
+      - name: Verify live site
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          v="${GITHUB_SHA::12}"
+          for i in $(seq 1 12); do
+            curl -fsS "${URL}?check=$v-$i" -o /tmp/index.html && grep -q "v=$v" /tmp/index.html && break
+            [ "$i" = 12 ] && { echo "::error::หน้าเว็บยังไม่ใช่เวอร์ชันล่าสุด"; exit 1; }
+            sleep 10
+          done
+          fail=0
+          for f in $(cd _site && find . -type f | sed 's|^\./||'); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "${URL}${f}?v=$v")
+            echo "$code  $f"
+            [ "$code" = 200 ] || fail=1
+          done
+          for f in apps-script/Code.gs README.md .env; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "${URL}${f}")
+            echo "$code  $f (ต้องไม่ถูกเผยแพร่)"
+            [ "$code" = 404 ] || fail=1
+          done
+          exit $fail
